@@ -1,14 +1,13 @@
 /**
- * Pure SVG Telemetry & Risk Visualization Engine
+ * Pure SVG Telemetry & Quarterly VA Risk Visualization Engine
  * - Built strictly with createElementNS (svgEl) & safe DOM (el)
  * - Zero innerHTML, zero inline style attributes, 100% CSP 'self' compliant
  */
 
-import { clearNode, el, svgEl } from './security.js';
+import { clearNode, el, maskTargetDisplay, svgEl } from './security.js';
 
 /**
  * Render a horizontal multi-segment SVG meter bar without inline CSS width styles.
- * segments: Array<{ value: number, fillClass: string }>
  */
 export function createMeterSvg(segments, total, ariaLabel) {
   const width = 300;
@@ -65,22 +64,21 @@ export function renderQuarterlyTrendChart(container, quarterlySeries, selectedQu
 
   const svgW = 640;
   const svgH = 250;
-  const padLeft = 42;
+  const padLeft = 44;
   const padRight = 24;
-  const padTop = 22;
+  const padTop = 24;
   const padBottom = 38;
   const plotW = svgW - padLeft - padRight;
   const plotH = svgH - padTop - padBottom;
 
   const maxVal = Math.max(
-    10,
+    12,
     ...quarterlySeries.map((d) => Math.max(d.discovered, d.remediated, d.cumulativeBacklog))
   );
-  const niceMax = Math.ceil(maxVal / 4) * 4;
+  const niceMax = Math.ceil(maxVal / 5) * 5;
 
   const nodes = [];
 
-  // Horizontal grid lines & Y-axis ticks
   const steps = 4;
   for (let i = 0; i <= steps; i += 1) {
     const val = Math.round((niceMax / steps) * i);
@@ -116,14 +114,13 @@ export function renderQuarterlyTrendChart(container, quarterlySeries, selectedQu
     const centerX = groupX + groupWidth / 2;
     const isSelected = selectedQuarter === item.quarter;
 
-    // Active quarter highlight backdrop
     if (isSelected) {
       nodes.push(
         svgEl('rect', {
           x: (groupX + 10).toFixed(1),
-          y: padTop - 8,
+          y: padTop - 10,
           width: (groupWidth - 20).toFixed(1),
-          height: plotH + 14,
+          height: plotH + 16,
           rx: 8,
           className: 'svg-fill-accent-soft svg-stroke-accent',
           'stroke-width': '1'
@@ -145,10 +142,14 @@ export function renderQuarterlyTrendChart(container, quarterlySeries, selectedQu
         className: 'chart-bar-interactive',
         tabindex: '0',
         role: 'button',
-        'aria-label': `${item.quarter} 2026: ${item.discovered} temuan, ${item.remediated} diremediasi, MTTR ${item.mttrDays} hari`
+        'aria-label': `${item.quarter} 2026: ${item.discovered} temuan pada ${item.totalAssets} aset, ${item.remediated} closed`
       },
       [
-        svgEl('title', {}, `${item.quarter} 2026 — Temuan: ${item.discovered} | Diremediasi: ${item.remediated} | Backlog Kumulatif: ${item.cumulativeBacklog} | MTTR: ${item.mttrDays}h`),
+        svgEl(
+          'title',
+          {},
+          `${item.quarter} 2026 (${item.totalAssets} Laporan Aset) — Total Temuan: ${item.discovered} | Closed: ${item.remediated} | Backlog Aktif Kumulatif: ${item.cumulativeBacklog} | MTTR: ${item.mttrDays}h`
+        ),
         svgEl('rect', {
           x: discX.toFixed(1),
           y: discY.toFixed(1),
@@ -212,7 +213,6 @@ export function renderQuarterlyTrendChart(container, quarterlySeries, selectedQu
     linePoints.push({ x: centerX, y: backlogY, val: item.cumulativeBacklog, quarter: item.quarter });
   });
 
-  // Cumulative backlog trend line
   if (linePoints.length > 1) {
     const pathD = linePoints
       .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
@@ -239,27 +239,27 @@ export function renderQuarterlyTrendChart(container, quarterlySeries, selectedQu
           className: 'svg-fill-backlog svg-stroke-surface',
           'stroke-width': '2'
         },
-        [svgEl('title', {}, `Backlog Akhir ${pt.quarter}: ${pt.val} temuan aktif`)]
+        [svgEl('title', {}, `Backlog Aktif Akhir ${pt.quarter}: ${pt.val} temuan`)]
       )
     );
   }
 
-  const svg = svgEl(
-    'svg',
-    {
-      viewBox: `0 0 ${svgW} ${svgH}`,
-      className: 'chart-svg',
-      role: 'img',
-      'aria-label': 'Grafik perbandingan temuan baru, remediasi, dan backlog kerentanan per kuartal Q1 hingga Q4 2026'
-    },
-    nodes
+  container.appendChild(
+    svgEl(
+      'svg',
+      {
+        viewBox: `0 0 ${svgW} ${svgH}`,
+        className: 'chart-svg',
+        role: 'img',
+        'aria-label': 'Grafik perbandingan jumlah kerentanan ditemukan, closed, dan backlog aktif per kuartal Q1 hingga Q4 2026'
+      },
+      nodes
+    )
   );
-
-  container.appendChild(svg);
 }
 
 /**
- * Chart 2: Severity x SLA Compliance & MTTR Telemetry Breakdown
+ * Chart 2: Severity (Critical / High / Medium) x SLA Compliance & MTTR Telemetry Breakdown
  */
 export function renderSeveritySlaPanel(container, severityBreakdown) {
   clearNode(container);
@@ -268,8 +268,7 @@ export function renderSeveritySlaPanel(container, severityBreakdown) {
   const sevBadgeClass = {
     Critical: 'sev-critical',
     High: 'sev-high',
-    Medium: 'sev-medium',
-    Low: 'sev-low'
+    Medium: 'sev-medium'
   };
 
   for (const row of severityBreakdown) {
@@ -285,269 +284,152 @@ export function renderSeveritySlaPanel(container, severityBreakdown) {
         { value: row.accepted, fillClass: 'svg-fill-neutral' }
       ],
       Math.max(1, row.total),
-      `${row.severity}: ${row.remediated} selesai, ${row.onTrackActive} aktif sesuai SLA, ${row.overdueActive} lewat SLA`
-    );
-
-    const itemNode = el('div', { className: 'telemetry-row' }, [
-      el('div', { className: 'telemetry-row-top' }, [
-        el('div', { className: 'telemetry-name' }, [
-          el('span', { className: `sev-badge ${sevBadgeClass[row.severity]}` }, row.severity),
-          el('span', { className: 'mono vuln-meta-sub' }, `${row.total} temuan`)
-        ]),
-        el('div', { className: 'telemetry-metrics' }, [
-          el('span', {}, mttrLabel),
-          row.overdueActive > 0
-            ? el('span', { className: 'sla-overdue' }, `${row.overdueActive} overdue`)
-            : el('span', { className: 'sla-ontrack' }, '0 overdue')
-        ])
-      ]),
-      meter,
-      el('div', { className: 'kpi-caption' }, [
-        el('span', {}, `Selesai: ${row.remediated}`),
-        el('span', {}, `Aktif Sesuai SLA: ${row.onTrackActive} | Risiko Diterima: ${row.accepted}`)
-      ])
-    ]);
-
-    list.appendChild(itemNode);
-  }
-
-  container.appendChild(list);
-}
-
-/**
- * Chart 3: CVSS vs EPSS Tactical Risk Prioritization Quadrant Matrix
- */
-export function renderRiskQuadrantChart(container, records, onSelectRecord) {
-  clearNode(container);
-
-  const svgW = 620;
-  const svgH = 265;
-  const padLeft = 46;
-  const padRight = 22;
-  const padTop = 18;
-  const padBottom = 38;
-  const plotW = svgW - padLeft - padRight;
-  const plotH = svgH - padTop - padBottom;
-
-  // Quadrant thresholds: CVSS = 7.0 (High/Critical), EPSS = 0.50 (50% probability)
-  const splitX = padLeft + (7.0 / 10.0) * plotW;
-  const splitY = padTop + plotH - 0.5 * plotH;
-
-  const nodes = [
-    // P1 top-right danger zone shading (CVSS >= 7.0 & EPSS >= 50%)
-    svgEl('rect', {
-      x: splitX.toFixed(1),
-      y: padTop,
-      width: (padLeft + plotW - splitX).toFixed(1),
-      height: (splitY - padTop).toFixed(1),
-      rx: 4,
-      className: 'svg-quadrant-p1',
-      opacity: '0.75'
-    }),
-    // Outer plot border
-    svgEl('rect', {
-      x: padLeft,
-      y: padTop,
-      width: plotW,
-      height: plotH,
-      rx: 4,
-      fill: 'none',
-      className: 'chart-grid-line'
-    }),
-    // Quadrant divider lines
-    svgEl('line', {
-      x1: splitX.toFixed(1),
-      y1: padTop,
-      x2: splitX.toFixed(1),
-      y2: padTop + plotH,
-      className: 'svg-quadrant-line',
-      'stroke-width': '1',
-      'stroke-dasharray': '4 3'
-    }),
-    svgEl('line', {
-      x1: padLeft,
-      y1: splitY.toFixed(1),
-      x2: padLeft + plotW,
-      y2: splitY.toFixed(1),
-      className: 'svg-quadrant-line',
-      'stroke-width': '1',
-      'stroke-dasharray': '4 3'
-    }),
-    // Quadrant semantic labels
-    svgEl('text', { x: splitX + 8, y: padTop + 16, className: 'svg-muted-text' }, 'P1: Remediasi Segera'),
-    svgEl('text', { x: padLeft + 8, y: padTop + 16, className: 'svg-muted-text' }, 'P2: Pantau Eksploitasi'),
-    svgEl('text', { x: splitX + 8, y: padTop + plotH - 8, className: 'svg-muted-text' }, 'P2: Hardening Terjadwal'),
-    svgEl('text', { x: padLeft + 8, y: padTop + plotH - 8, className: 'svg-muted-text' }, 'P3: Pemeliharaan Rutin')
-  ];
-
-  // X-axis ticks (CVSS 0, 2, 4, 6, 7, 8, 10)
-  for (const cvssTick of [0, 2, 4, 6, 7, 8, 10]) {
-    const x = padLeft + (cvssTick / 10) * plotW;
-    nodes.push(
-      svgEl(
-        'text',
-        {
-          x: x.toFixed(1),
-          y: padTop + plotH + 16,
-          'text-anchor': 'middle',
-          className: 'chart-axis-text'
-        },
-        cvssTick.toFixed(1)
-      )
-    );
-  }
-  nodes.push(
-    svgEl(
-      'text',
-      {
-        x: padLeft + plotW / 2,
-        y: svgH - 4,
-        'text-anchor': 'middle',
-        className: 'svg-muted-text'
-      },
-      'Skor Dasar CVSS v3.1 (0.0 – 10.0)'
-    )
-  );
-
-  // Y-axis ticks (EPSS 0%, 25%, 50%, 75%, 100%)
-  for (const epssTick of [0, 0.25, 0.5, 0.75, 1.0]) {
-    const y = padTop + plotH - epssTick * plotH;
-    nodes.push(
-      svgEl(
-        'text',
-        {
-          x: padLeft - 8,
-          y: (y + 4).toFixed(1),
-          'text-anchor': 'end',
-          className: 'chart-axis-text'
-        },
-        `${Math.round(epssTick * 100)}%`
-      )
-    );
-  }
-
-  const fillBySev = {
-    Critical: 'svg-fill-critical',
-    High: 'svg-fill-high',
-    Medium: 'svg-fill-medium',
-    Low: 'svg-fill-low'
-  };
-
-  // Plot findings (remediated slightly translucent, active solid & prominent)
-  for (const rec of records) {
-    const cx = padLeft + (rec.cvss / 10) * plotW;
-    const cy = padTop + plotH - rec.epss * plotH;
-    const isActive = rec.status === 'open' || rec.status === 'in_progress';
-    const radius = rec.kev ? 7 : isActive ? 5.8 : 4.5;
-
-    if (rec.kev && isActive) {
-      nodes.push(
-        svgEl('circle', {
-          cx: cx.toFixed(1),
-          cy: cy.toFixed(1),
-          r: '10.5',
-          fill: 'none',
-          className: 'svg-stroke-critical',
-          'stroke-width': '1.4',
-          opacity: '0.65'
-        })
-      );
-    }
-
-    const dot = svgEl(
-      'circle',
-      {
-        cx: cx.toFixed(1),
-        cy: cy.toFixed(1),
-        r: String(radius),
-        className: `scatter-node ${fillBySev[rec.severity] || 'svg-fill-low'} svg-stroke-surface`,
-        'stroke-width': '1.6',
-        opacity: isActive ? '0.96' : '0.42',
-        tabindex: '0',
-        role: 'button',
-        'aria-label': `${rec.cve} (${rec.severity}): CVSS ${rec.cvss}, EPSS ${(rec.epss * 100).toFixed(1)}%, Status ${rec.status}`
-      },
-      [
-        svgEl(
-          'title',
-          {},
-          `${rec.cve} [${rec.status.toUpperCase()}] — ${rec.title}\nCVSS: ${rec.cvss} | EPSS: ${(rec.epss * 100).toFixed(1)}%${rec.kev ? ' | CISA KEV' : ''}\nKlik untuk detail teknis`
-        )
-      ]
-    );
-
-    dot.addEventListener('click', () => onSelectRecord(rec.id));
-    dot.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' || ev.key === ' ') {
-        ev.preventDefault();
-        onSelectRecord(rec.id);
-      }
-    });
-
-    nodes.push(dot);
-  }
-
-  const svg = svgEl(
-    'svg',
-    {
-      viewBox: `0 0 ${svgW} ${svgH}`,
-      className: 'chart-svg',
-      role: 'img',
-      'aria-label': 'Matriks kuadran risiko CVSS terhadap probabilitas eksploitasi EPSS'
-    },
-    nodes
-  );
-
-  container.appendChild(svg);
-}
-
-/**
- * Chart 4: Asset Domain Remediation Progress & Top CWE Weakness Root Causes
- */
-export function renderDomainAndCwePanel(container, domainBreakdown, topCwes) {
-  clearNode(container);
-
-  const list = el('div', { className: 'telemetry-list' });
-  for (const dom of domainBreakdown) {
-    const meter = createMeterSvg(
-      [
-        { value: dom.remediated, fillClass: 'svg-fill-remediated' },
-        { value: Math.max(0, dom.active - dom.overdue), fillClass: 'svg-fill-medium' },
-        { value: dom.overdue, fillClass: 'svg-fill-critical' }
-      ],
-      Math.max(1, dom.total),
-      `${dom.domain}: ${dom.remediationRate}% diremediasi`
+      `${row.severity}: ${row.remediated} closed, ${row.onTrackActive} aktif sesuai SLA, ${row.overdueActive} overdue`
     );
 
     list.appendChild(
       el('div', { className: 'telemetry-row' }, [
         el('div', { className: 'telemetry-row-top' }, [
-          el('span', { className: 'telemetry-name' }, dom.domain),
-          el('span', { className: 'telemetry-metrics' }, [
-            el('span', {}, `${dom.active} aktif / ${dom.total} total`),
-            el('span', {}, `${dom.remediationRate}% selesai`)
+          el('div', { className: 'telemetry-name' }, [
+            el('span', { className: `sev-badge ${sevBadgeClass[row.severity]}` }, row.severity),
+            el('span', { className: 'mono vuln-meta-sub' }, `${row.total} temuan`)
+          ]),
+          el('div', { className: 'telemetry-metrics' }, [
+            el('span', {}, mttrLabel),
+            row.overdueActive > 0
+              ? el('span', { className: 'sla-overdue' }, `${row.overdueActive} overdue`)
+              : el('span', { className: 'sla-ontrack' }, '0 overdue')
           ])
         ]),
-        meter
-      ])
-    );
-  }
-
-  const cweGrid = el('div', { className: 'cwe-tags-grid' });
-  for (const item of topCwes) {
-    cweGrid.appendChild(
-      el('div', { className: 'cwe-item' }, [
-        el('div', {}, [
-          el('span', { className: 'cwe-code' }, item.cwe),
-          el('span', { className: 'vuln-meta-sub' }, ` · ${item.name}`)
-        ]),
-        el('span', { className: 'mono detail-kv-label' }, `${item.count}x`)
+        meter,
+        el('div', { className: 'kpi-caption' }, [
+          el('span', {}, `Closed: ${row.remediated}`),
+          el('span', {}, `On-Track: ${row.onTrackActive} | Risk Accepted: ${row.accepted}`)
+        ])
       ])
     );
   }
 
   container.appendChild(list);
-  if (topCwes.length > 0) {
-    container.appendChild(cweGrid);
+}
+
+/**
+ * Chart 3: Services / Product Stacked Risk Exposure Chart (Critical | High | Medium)
+ */
+export function renderServiceExposureChart(container, serviceBreakdown, selectedService, onSelectService) {
+  clearNode(container);
+
+  if (serviceBreakdown.length === 0) {
+    container.appendChild(el('div', { className: 'empty-state' }, 'Belum ada data Services / Product pada periode ini.'));
+    return;
   }
+
+  const maxTotal = Math.max(1, ...serviceBreakdown.map((s) => s.totalFindings));
+  const list = el('div', { className: 'telemetry-list' });
+
+  for (const svc of serviceBreakdown) {
+    const isFocused = selectedService === svc.serviceProduct;
+    const meter = createMeterSvg(
+      [
+        { value: svc.criticalTotal, fillClass: 'svg-fill-critical' },
+        { value: svc.highTotal, fillClass: 'svg-fill-high' },
+        { value: svc.mediumTotal, fillClass: 'svg-fill-medium' }
+      ],
+      maxTotal,
+      `${svc.serviceProduct}: ${svc.criticalTotal} Critical, ${svc.highTotal} High, ${svc.mediumTotal} Medium`
+    );
+
+    const rowBtn = el(
+      'div',
+      {
+        className: `telemetry-row service-row-interactive${isFocused ? ' is-selected-row' : ''}`,
+        tabindex: '0',
+        role: 'button',
+        'aria-label': `Filter layanan ${svc.serviceProduct}`
+      },
+      [
+        el('div', { className: 'telemetry-row-top' }, [
+          el('div', { className: 'telemetry-name' }, [
+            el('span', {}, svc.serviceProduct),
+            el('span', { className: 'mono vuln-meta-sub' }, `${svc.totalAssets} aset`)
+          ]),
+          el('div', { className: 'telemetry-metrics' }, [
+            el('span', { className: 'sev-inline-c' }, `${svc.criticalTotal}C`),
+            el('span', { className: 'sev-inline-h' }, `${svc.highTotal}H`),
+            el('span', { className: 'sev-inline-m' }, `${svc.mediumTotal}M`),
+            el('span', {}, `· ${svc.activeFindings} aktif / ${svc.totalFindings} total`)
+          ])
+        ]),
+        meter
+      ]
+    );
+
+    const toggleSvc = () => {
+      const next = selectedService === svc.serviceProduct ? 'ALL' : svc.serviceProduct;
+      onSelectService(next);
+    };
+
+    rowBtn.addEventListener('click', toggleSvc);
+    rowBtn.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        toggleSvc();
+      }
+    });
+
+    list.appendChild(rowBtn);
+  }
+
+  container.appendChild(list);
+}
+
+/**
+ * Chart 4: Top Recurring Vulnerability Findings & Exposed IP Address / URL Targets
+ */
+export function renderTopFindingsAndTargetsPanel(container, topFindings, topTargets, isMasked) {
+  clearNode(container);
+
+  const wrap = el('div', { className: 'telemetry-list' });
+
+  // Top Exposed IP Address / URL Targets
+  const targetsHeader = el('div', { className: 'detail-section-title' }, 'Target IP Address / URL Paling Terdampak');
+  wrap.appendChild(targetsHeader);
+
+  const targetsList = el('div', { className: 'hotspot-list' });
+  for (const item of topTargets) {
+    const shownTarget = isMasked ? maskTargetDisplay(item.target) : item.target;
+    targetsList.appendChild(
+      el('div', { className: 'cwe-item' }, [
+        el('div', { className: 'hotspot-target-info' }, [
+          el('span', { className: 'cwe-code' }, shownTarget),
+          el('span', { className: 'vuln-meta-sub' }, `${item.serviceProduct} · ${item.assetName}`)
+        ]),
+        el(
+          'span',
+          { className: item.activeFindings > 0 ? 'sla-overdue' : 'sla-ontrack' },
+          item.activeFindings > 0 ? `${item.activeFindings} aktif` : `${item.totalFindings} closed`
+        )
+      ])
+    );
+  }
+  wrap.appendChild(targetsList);
+
+  // Top Recurring Vulnerability Names from multiline Vulnerability column
+  if (topFindings.length > 0) {
+    wrap.appendChild(
+      el('div', { className: 'detail-section-title section-divider-top' }, 'Temuan Vulnerability Paling Sering Muncul')
+    );
+    const findingsGrid = el('div', { className: 'hotspot-list' });
+    for (const f of topFindings.slice(0, 4)) {
+      findingsGrid.appendChild(
+        el('div', { className: 'cwe-item' }, [
+          el('span', { className: 'finding-rank-title' }, f.title),
+          el('span', { className: 'mono detail-kv-label' }, `${f.totalInstances}x (${f.affectedAssets} aset)`)
+        ])
+      );
+    }
+    wrap.appendChild(findingsGrid);
+  }
+
+  container.appendChild(wrap);
 }

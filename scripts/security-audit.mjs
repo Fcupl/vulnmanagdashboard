@@ -12,9 +12,15 @@ import { fileURLToPath } from 'node:url';
 import {
   computeSha256Hex,
   escapeCsvCell,
+  isValidIpTarget,
+  maskEmailDisplay,
+  maskTargetDisplay,
   parseCsvSafe,
+  parseExcelTsvSafe,
+  parseFindingsList,
   safeJsonParse,
-  sanitizeExternalUrl,
+  sanitizeHttpsDocUrl,
+  sanitizeTargetEntry,
   validateVulnerabilityRecord
 } from '../js/security.js';
 import { computeDashboardAnalytics, getBaselineDataset } from '../js/data.js';
@@ -77,7 +83,7 @@ for (const htmlFile of ['index.html', '404.html']) {
   }
 }
 
-console.log('\n=== 2. Pemindaian SAST: Dangerous DOM Sinks & Rahasia / Kredensial ===');
+console.log('\n=== 2. Pemindaian SAST: Dangerous DOM Sinks, Kredensial & Data Sensitif Publik ===');
 const jsFiles = ['js/security.js', 'js/data.js', 'js/charts.js', 'js/app.js'];
 const forbiddenJsPatterns = [
   { name: 'innerHTML sink', re: /\.innerHTML\b/ },
@@ -107,12 +113,13 @@ const secretPatterns = [
   { name: 'Private Key Header', re: /-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
   { name: 'GitHub Personal Access Token', re: /\b(ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50,})\b/ },
   { name: 'AWS Access Key ID', re: /\bAKIA[0-9A-Z]{16}\b/ },
-  { name: 'Slack Token', re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/ }
+  { name: 'Slack Token', re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/ },
+  { name: 'Unsanitized OneDrive Share Token', re: /\bonedrived=w[0-9a-f]{16,}\b/i }
 ];
 
 function walkFiles(dir, acc = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'security-audit.mjs') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkFiles(full, acc);
@@ -128,83 +135,92 @@ for (const filePath of walkFiles(ROOT_DIR)) {
   const text = fs.readFileSync(filePath, 'utf8');
   for (const pat of secretPatterns) {
     if (pat.re.test(text)) {
-      fail(`${path.relative(ROOT_DIR, filePath)}: Terdeteksi indikasi rahasia (${pat.name}).`);
+      fail(`${path.relative(ROOT_DIR, filePath)}: Terdeteksi indikasi rahasia/token (${pat.name}).`);
       secretFound = true;
     }
   }
 }
 if (!secretFound) {
-  pass('Pemindaian rahasia/kredensial: 0 kebocoran token atau private key pada repositori.');
+  pass('Pemindaian rahasia & sanitasi data publik: 0 kebocoran token, private key, atau tautan cloud privat.');
 }
 
 console.log('\n=== 3. Pengujian Unit Kontrol Keamanan (AppSec Unit Tests) ===');
 
-// Test A: OWASP CSV Formula Injection Defense
+// Test A: OWASP CSV Formula Injection Defense (including leading hyphen "-ADNS Blind SSRF (1)")
+assert.equal(escapeCsvCell('-ADNS Blind SSRF (1)'), `"'-ADNS Blind SSRF (1)"`);
 assert.equal(escapeCsvCell("=cmd|' /C calc'!A0"), `"'=cmd|' /C calc'!A0"`);
 assert.equal(escapeCsvCell('+SUM(A1:A2)'), `"'+SUM(A1:A2)"`);
-assert.equal(escapeCsvCell('-2+3+cmd'), `"'-2+3+cmd"`);
 assert.equal(escapeCsvCell('@IMPORTXML("http://evil")'), `"'@IMPORTXML(""http://evil"")"`);
 assert.equal(escapeCsvCell('  =HYPERLINK("http://evil")'), `"'  =HYPERLINK(""http://evil"")"`);
-assert.equal(escapeCsvCell('CVE-2026-33107'), '"CVE-2026-33107"');
-pass('OWASP CSV Formula Injection neutralization (=, +, -, @, leading whitespace) terverifikasi.');
+assert.equal(escapeCsvCell('Payment Gateway'), '"Payment Gateway"');
+pass('OWASP CSV Formula Injection neutralization (-ADNS..., =, +, @, leading whitespace) terverifikasi.');
 
 // Test B: Prototype Pollution Defense
-const maliciousJson = '{"cve":"CVE-2026-99999","__proto__":{"polluted":true},"constructor":{"prototype":{"polluted2":true}}}';
+const maliciousJson = '{"assetName":"Test","__proto__":{"polluted":true},"constructor":{"prototype":{"polluted2":true}}}';
 const parsedObj = safeJsonParse(maliciousJson);
 assert.equal(({}).polluted, undefined);
 assert.equal(({}).polluted2, undefined);
 assert.equal(Object.prototype.hasOwnProperty.call(parsedObj, '__proto__'), false);
 pass('Proteksi Prototype Pollution pada JSON parser (__proto__, constructor, prototype) terverifikasi.');
 
-// Test C: Strict Schema Validation Boundary
-assert.equal(validateVulnerabilityRecord({ cve: 'INVALID-ID', title: 'Test', quarter: 'Q1', cvss: 5, discoveredDate: '2026-01-01' }).ok, false);
-assert.equal(validateVulnerabilityRecord({ cve: 'CVE-2026-1000', title: 'Valid Title', quarter: 'Q5', cvss: 5, discoveredDate: '2026-01-01' }).ok, false);
-assert.equal(validateVulnerabilityRecord({ cve: 'CVE-2026-1000', title: 'Valid Title', quarter: 'Q1', cvss: 11.2, discoveredDate: '2026-01-01' }).ok, false);
-assert.equal(validateVulnerabilityRecord({ cve: 'CVE-2026-1000', title: 'Valid Title', quarter: 'Q1', cvss: 7.5, discoveredDate: '2026-02-30' }).ok, false);
-assert.equal(
-  validateVulnerabilityRecord({
-    cve: 'CVE-2026-1000',
-    title: 'Valid Title',
-    quarter: 'Q1',
-    cvss: 7.5,
-    status: 'remediated',
-    discoveredDate: '2026-03-10',
-    remediatedDate: '2026-03-05'
-  }).ok,
-  false
-);
-pass('Validasi skema ketat (format CVE, batas CVSS, kalender tanggal, kronologi remediasi) terverifikasi.');
+// Test C: IP Address / URL Target Validation & Scheme Blocking
+assert.equal(isValidIpTarget('203.0.113.14:443'), true);
+assert.equal(isValidIpTarget('198.51.100.64/27'), true);
+assert.equal(isValidIpTarget('[2001:db8:20::15]:443'), true);
+assert.equal(isValidIpTarget('999.999.1.1'), false);
+assert.equal(sanitizeTargetEntry('https://pg-cde-report.corp.example/'), 'https://pg-cde-report.corp.example/');
+assert.equal(sanitizeTargetEntry('javascript:alert(document.domain)'), null);
+assert.equal(sanitizeTargetEntry('data:text/html,<script>alert(1)</script>'), null);
+assert.equal(sanitizeTargetEntry('file:///etc/passwd'), null);
+assert.equal(sanitizeHttpsDocUrl('http://docs.corp.example/report.pdf'), null);
+assert.equal(sanitizeHttpsDocUrl('https://user:secret@docs.corp.example/report.pdf'), 'https://docs.corp.example/report.pdf');
+pass('Validasi IP Address / CIDR / Port & URL Endpoint (blokir javascript:, data:, file:, HTTP downgrade, embedded creds) terverifikasi.');
 
-// Test D: Safe External URL Allowlist
-assert.equal(sanitizeExternalUrl('javascript:alert(1)'), null);
-assert.equal(sanitizeExternalUrl('data:text/html,<script>alert(1)</script>'), null);
-assert.equal(sanitizeExternalUrl('http://nvd.nist.gov/vuln/detail/CVE-2026-1000'), null);
-assert.equal(sanitizeExternalUrl('https://evil.example.com/CVE-2026-1000'), null);
-assert.equal(
-  sanitizeExternalUrl('https://nvd.nist.gov/vuln/detail/CVE-2026-33107'),
-  'https://nvd.nist.gov/vuln/detail/CVE-2026-33107'
-);
-pass('Allowlist URL eksternal HTTPS (blokir javascript:, data:, HTTP downgrade, untrusted domain) terverifikasi.');
+// Test D: Privacy / Screen-Share Redaction Helpers
+assert.equal(maskTargetDisplay('203.0.113.14:443'), '203.0.xxx.xxx:443');
+assert.match(maskTargetDisplay('https://pg-cde-report.corp.example/v2/report'), /^https:\/\/pg\*\*\*\.corp\.example\/\*\*\*\/report$/);
+assert.equal(maskEmailDisplay('pg-cde-secops@corp.example'), 'pg***@***.example');
+pass('Mode privasi redaksi layar (masking IP, URL, dan Email_PIC) terverifikasi.');
 
-// Test E: CSV Round-Trip & Baseline Analytics Integrity
-const csvSample = [
-  'cve,title,quarter,fiscalYear,cvss,epss,kev,cwe,cweName,assetDomain,assetName,owner,status,discoveredDate,slaDays,remediatedDate,remediationPlan',
-  '"CVE-2026-40100","\'=Suspicious Formula Title Test","Q4","2026","8.5","0.45","false","CWE-20","Improper Input Validation","Production Cloud","api-gw-01","SecOps","open","2026-12-01","15","","Patch segera"'
+// Test E: Direct Excel 2-Row Merged Header + Multiline Alt+Enter TSV Parser
+const excelTsvSample = [
+  'No\tStatus\tServices / Product\tAsset Name\tIP Address / URL\tVulnerability\t\t\tLink Report\tVulnerability\tAction Plan\tDoc Tambahan\tEmail_PIC',
+  '\t\t\t\t\tCritical\tHigh\tMedium\t\t\t\t\t',
+  '1\tOpen\tPayment Gateway\tCDE Reporting / PG Cloud CDE\thttps://pg-cde.corp.example/\t0\t1\t12\tReport_pg-cde_2026-11-26.pdf\t"-ADNS Blind SSRF (1)\nCheck for SRI (Subresource Integrity) support (3)\nCookie with Insecure or Improper or Missing SameSite attribute (3)"\tPasang header COEP/COOP/CORP & flag cookie Secure\tJIRA-PG-2104\tpg-sec@corp.example'
 ].join('\r\n');
-const parsedCsv = parseCsvSafe(csvSample);
+
+const tsvRecords = parseExcelTsvSafe(excelTsvSample, 'Q4');
+assert.equal(tsvRecords.length, 1);
+const validatedTsv = validateVulnerabilityRecord(tsvRecords[0], 1);
+assert.equal(validatedTsv.ok, true);
+assert.equal(validatedTsv.value.high, 1);
+assert.equal(validatedTsv.value.medium, 12);
+assert.equal(validatedTsv.value.findings.length, 3);
+assert.equal(validatedTsv.value.findings[0].title, 'ADNS Blind SSRF');
+assert.equal(validatedTsv.value.findings[1].instances, 3);
+pass('Parser Copy-Paste Excel TSV (header 2-baris merged + sel multiline Alt+Enter) terverifikasi.');
+
+// Test F: CSV Round-Trip & Baseline Analytics Integrity
+const parsedFindings = parseFindingsList('-ADNS Blind SSRF (1)\nMissing Secure Cookie (3)');
+assert.equal(parsedFindings.length, 2);
+
+const csvSample = [
+  'No,Status,Services / Product,Asset Name,IP Address / URL,Critical,High,Medium,Link Report,Vulnerability,Action Plan,Doc Tambahan,Email_PIC',
+  '"1","Open","Payment Gateway","PG Gateway","203.0.113.14:443","0","1","3","Report_2026-11-26.pdf","\' -ADNS Blind SSRF (1)","Patch segera","JIRA-1","sec@corp.example"'
+].join('\r\n');
+const parsedCsv = parseCsvSafe(csvSample, 'Q4');
 assert.equal(parsedCsv.length, 1);
-const validatedCsvRec = validateVulnerabilityRecord(parsedCsv[0], 1);
-assert.equal(validatedCsvRec.ok, true);
+assert.equal(validateVulnerabilityRecord(parsedCsv[0], 1).ok, true);
 
 const baseline = getBaselineDataset();
-assert.ok(baseline.length >= 40, 'Dataset baseline harus memuat data lintas Q1-Q4 2026');
+assert.equal(baseline.length, 24);
 const q4Analytics = computeDashboardAnalytics(baseline, 'Q4', 'ALL');
-assert.ok(q4Analytics.current.total > 0);
+assert.equal(q4Analytics.current.totalAssets, 6);
 assert.equal(q4Analytics.previousQuarter, 'Q3');
 
 const digest = await computeSha256Hex(JSON.stringify(baseline));
 assert.match(digest, /^[a-f0-9]{64}$/);
-pass(`Integritas dataset baseline FY 2026 (${baseline.length} temuan) & Web Crypto SHA-256 (${digest.slice(0, 16)}…) terverifikasi.`);
+pass(`Integritas dataset baseline FY 2026 (${baseline.length} baris VA) & Web Crypto SHA-256 (${digest.slice(0, 16)}…) terverifikasi.`);
 
 if (failures.length > 0) {
   console.error(`\nAudit Keamanan GAGAL dengan ${failures.length} temuan.`);

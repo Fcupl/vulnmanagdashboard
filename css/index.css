@@ -890,6 +890,53 @@ button {
   color: var(--text-secondary);
 }
 
+.service-row-interactive {
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.service-row-interactive:hover {
+  background-color: var(--bg-hover);
+}
+
+.service-row-interactive.is-selected-row {
+  background-color: var(--accent-soft);
+  outline: 1px solid var(--accent-border);
+}
+
+.sev-inline-c { color: var(--sev-critical); font-weight: 700; }
+.sev-inline-h { color: var(--sev-high); font-weight: 700; }
+.sev-inline-m { color: var(--sev-medium); font-weight: 700; }
+
+.hotspot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.hotspot-target-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.finding-rank-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section-divider-top {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .cwe-tags-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -902,7 +949,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   padding: 7px 10px;
   border-radius: var(--radius-sm);
   background-color: var(--bg-surface-subtle);
@@ -914,10 +961,17 @@ button {
   font-family: var(--font-mono);
   font-weight: 600;
   color: var(--accent-primary);
+  word-break: break-all;
+}
+
+.btn-active-toggle {
+  background-color: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-primary);
 }
 
 /* ==========================================================================
-   VULNERABILITY REGISTER TABLE & FILTER TOOLBAR
+   13-COLUMN 2-ROW MERGED EXCEL VA MATRIX REGISTER TABLE
    ========================================================================== */
 
 .table-toolbar {
@@ -937,6 +991,13 @@ button {
   gap: 8px;
   flex-wrap: wrap;
   flex: 1;
+}
+
+.toolbar-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .search-box {
@@ -967,22 +1028,65 @@ button {
 
 .vuln-table {
   width: 100%;
+  min-width: 1280px;
   border-collapse: collapse;
-  font-size: 0.8125rem;
+  font-size: 0.79rem;
   text-align: left;
 }
 
 .vuln-table th {
-  padding: 11px 14px;
-  font-size: 0.71875rem;
+  padding: 9px 11px;
+  font-size: 0.695rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-tertiary);
+  letter-spacing: 0.035em;
+  color: var(--text-secondary);
   background-color: var(--bg-surface-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-subtle);
   white-space: nowrap;
   user-select: none;
+  vertical-align: middle;
+}
+
+.vuln-table th:last-child,
+.vuln-table td:last-child {
+  border-right: none;
+}
+
+.th-center {
+  text-align: center;
+}
+
+.th-group-vuln {
+  text-align: center;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.vuln-table th.th-sev-critical {
+  text-align: center;
+  background-color: var(--sev-critical-bg);
+  color: var(--sev-critical);
+  border-bottom: 2px solid var(--sev-critical);
+  min-width: 66px;
+}
+
+.vuln-table th.th-sev-high {
+  text-align: center;
+  background-color: var(--sev-high-bg);
+  color: var(--sev-high);
+  border-bottom: 2px solid var(--sev-high);
+  min-width: 62px;
+}
+
+.vuln-table th.th-sev-medium {
+  text-align: center;
+  background-color: var(--sev-medium-bg);
+  color: var(--sev-medium);
+  border-bottom: 2px solid var(--sev-medium);
+  min-width: 68px;
 }
 
 .sort-btn {
@@ -1003,9 +1107,10 @@ button {
 }
 
 .vuln-table td {
-  padding: 12px 14px;
+  padding: 11px 11px;
   border-bottom: 1px solid var(--border-subtle);
-  vertical-align: middle;
+  border-right: 1px solid var(--border-subtle);
+  vertical-align: top;
 }
 
 .vuln-row {
@@ -1015,6 +1120,120 @@ button {
 
 .vuln-row:hover {
   background-color: var(--bg-hover);
+}
+
+.col-no {
+  text-align: center;
+  width: 52px;
+}
+
+.count-cell {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  vertical-align: top;
+}
+
+.count-zero {
+  color: var(--text-tertiary);
+  font-weight: 400;
+  opacity: 0.6;
+}
+
+.target-chip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 185px;
+  max-width: 245px;
+}
+
+.target-chip {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent-primary);
+  word-break: break-all;
+}
+
+.report-link-cell {
+  min-width: 170px;
+  max-width: 215px;
+  word-break: break-all;
+  font-size: 0.74rem;
+}
+
+.findings-cell {
+  min-width: 265px;
+  max-width: 340px;
+}
+
+.findings-bullet-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.finding-bullet-item {
+  font-size: 0.75rem;
+  line-height: 1.38;
+  color: var(--text-primary);
+  position: relative;
+  padding-left: 11px;
+}
+
+.finding-bullet-item::before {
+  content: "•";
+  position: absolute;
+  left: 0;
+  color: var(--accent-primary);
+  font-weight: 700;
+}
+
+.finding-more-tag {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--accent-primary);
+  margin-top: 2px;
+}
+
+.action-plan-cell {
+  min-width: 210px;
+  max-width: 270px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  line-height: 1.42;
+}
+
+.action-plan-compact {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.doc-cell {
+  min-width: 135px;
+  max-width: 175px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.pic-cell {
+  min-width: 145px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  word-break: break-all;
 }
 
 .cve-cell {
@@ -1027,6 +1246,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .cve-id {
@@ -1036,30 +1256,9 @@ button {
   color: var(--accent-primary);
 }
 
-.kev-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-family: var(--font-mono);
-  font-size: 0.625rem;
-  font-weight: 700;
-  background-color: var(--sev-critical);
-  color: #ffffff;
-  letter-spacing: 0.03em;
-}
-
-.vuln-title-cell {
-  max-width: 300px;
-}
-
 .vuln-title-text {
   font-weight: 600;
   color: var(--text-primary);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .vuln-meta-sub {

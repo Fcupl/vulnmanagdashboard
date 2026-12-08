@@ -1,22 +1,25 @@
 /**
  * Vulnerability Management Dashboard — Main Application Controller
- * Strict CSP ('self') | Safe DOM Rendering | Web Crypto Integrity Verification
+ * 13-Column Enterprise Quarterly VA Matrix Format | Strict CSP ('self') | Safe DOM Rendering
  */
 
 import {
   ALLOWED_QUARTERS,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_RECORDS,
-  buildAdvisoryUrl,
   clearNode,
   computeSha256Hex,
   defaultSlaDaysForSeverity,
-  deriveSeverityFromCvss,
+  deriveHighestSeverity,
   el,
   escapeCsvCell,
+  maskEmailDisplay,
+  maskTargetDisplay,
   parseCsvSafe,
+  parseExcelTsvSafe,
   safeJsonParse,
   safeStorage,
+  sanitizeMultilineText,
   sanitizePlainText,
   validateVulnerabilityRecord
 } from './security.js';
@@ -30,10 +33,10 @@ import {
 
 import {
   createMeterSvg,
-  renderDomainAndCwePanel,
   renderQuarterlyTrendChart,
-  renderRiskQuadrantChart,
-  renderSeveritySlaPanel
+  renderServiceExposureChart,
+  renderSeveritySlaPanel,
+  renderTopFindingsAndTargetsPanel
 } from './charts.js';
 
 const QUARTER_LABELS = Object.freeze({
@@ -46,8 +49,8 @@ const QUARTER_LABELS = Object.freeze({
 
 const STATUS_LABELS = Object.freeze({
   open: 'Open',
-  in_progress: 'In Progress',
-  remediated: 'Remediated',
+  in_progress: 'On Progress',
+  remediated: 'Closed',
   risk_accepted: 'Risk Accepted'
 });
 
@@ -58,15 +61,17 @@ const state = {
   isCustomDataset: false,
   datasetSha256: '',
   selectedQuarter: 'Q4',
-  selectedDomain: 'ALL',
+  selectedService: 'ALL',
   searchQuery: '',
   severityFilter: 'ALL',
   statusFilter: 'ALL',
   triageFilter: 'ALL',
-  sortField: 'cvss',
-  sortDir: 'desc',
+  sortField: 'no',
+  sortDir: 'asc',
   currentPage: 1,
   activeDrawerId: null,
+  isMasked: false,
+  isFullExcelView: true,
   theme: 'light'
 };
 
@@ -112,8 +117,8 @@ async function refreshIntegrityHash() {
   const sourceInd = document.getElementById('dataset-source-indicator');
   if (sourceInd) {
     sourceInd.textContent = state.isCustomDataset
-      ? `Dataset: Workspace Lokal (${state.records.length} temuan)`
-      : `Dataset: Baseline FY 2026 (${state.records.length} temuan)`;
+      ? `Dataset: Workspace Lokal (${state.records.length} baris VA)`
+      : `Dataset: Baseline FY 2026 (${state.records.length} baris VA)`;
   }
 }
 
@@ -149,6 +154,23 @@ function buildDeltaBadge(currentVal, prevVal, prevQuarter, lowerIsBetter = false
   return el('span', { className: `delta-pill ${cls}` }, `${sign}${rawDiff}${suffix} vs ${prevQuarter}`);
 }
 
+function syncServiceSelectOptions(allServiceNames) {
+  const select = document.getElementById('select-service-scope');
+  if (!select) return;
+
+  const currentVal = state.selectedService;
+  clearNode(select);
+  select.appendChild(el('option', { value: 'ALL', selected: currentVal === 'ALL' }, 'Seluruh Services / Product'));
+
+  for (const svc of allServiceNames) {
+    select.appendChild(el('option', { value: svc, selected: currentVal === svc }, svc));
+  }
+  if (currentVal !== 'ALL' && !allServiceNames.includes(currentVal)) {
+    state.selectedService = 'ALL';
+    select.value = 'ALL';
+  }
+}
+
 function renderKpiStrip(analytics) {
   const container = document.getElementById('kpi-strip');
   if (!container) return;
@@ -158,16 +180,16 @@ function renderKpiStrip(analytics) {
   const prev = analytics.previous;
   const prevQ = analytics.previousQuarter;
 
-  // 1. Active Findings
+  // 1. Active Findings across Open & On-Progress Assets
   const cardActive = el('article', { className: 'kpi-card', id: 'kpi-card-active' }, [
     el('div', { className: 'kpi-header' }, [
-      el('span', { className: 'kpi-label' }, 'Temuan Aktif (Open & In-Progress)'),
-      buildDeltaBadge(cur.activeTotal, prev?.activeTotal, prevQ, true, '')
+      el('span', { className: 'kpi-label' }, 'Temuan Aktif (Open & On Progress)'),
+      buildDeltaBadge(cur.activeFindings, prev?.activeFindings, prevQ, true, '')
     ]),
     el('div', { className: 'kpi-value-row' }, [
       el('div', {}, [
-        el('span', { className: 'kpi-value' }, String(cur.activeTotal)),
-        el('span', { className: 'kpi-unit' }, `/ ${cur.total} total`)
+        el('span', { className: 'kpi-value' }, String(cur.activeFindings)),
+        el('span', { className: 'kpi-unit' }, `/ ${cur.totalFindings} temuan`)
       ])
     ]),
     el('div', { className: 'kpi-footer' }, [
@@ -175,20 +197,19 @@ function renderKpiStrip(analytics) {
         [
           { value: cur.activeBySeverity.Critical, fillClass: 'svg-fill-critical' },
           { value: cur.activeBySeverity.High, fillClass: 'svg-fill-high' },
-          { value: cur.activeBySeverity.Medium, fillClass: 'svg-fill-medium' },
-          { value: cur.activeBySeverity.Low, fillClass: 'svg-fill-low' }
+          { value: cur.activeBySeverity.Medium, fillClass: 'svg-fill-medium' }
         ],
-        Math.max(1, cur.activeTotal),
+        Math.max(1, cur.activeFindings),
         'Proporsi keparahan temuan aktif'
       ),
       el('div', { className: 'kpi-caption' }, [
-        el('span', {}, `${cur.openCount} Open · ${cur.inProgressCount} In Progress`),
-        el('span', { className: 'mono' }, `${cur.activeBySeverity.Critical}C/${cur.activeBySeverity.High}H`)
+        el('span', {}, `${cur.activeAssets} aset aktif (${cur.openAssets} Open · ${cur.inProgressAssets} WIP)`),
+        el('span', { className: 'mono' }, `${cur.activeBySeverity.Critical}C/${cur.activeBySeverity.High}H/${cur.activeBySeverity.Medium}M`)
       ])
     ])
   ]);
 
-  // 2. Remediation Rate
+  // 2. Quarterly Remediation Rate
   const cardRemediation = el('article', { className: 'kpi-card', id: 'kpi-card-remediation' }, [
     el('div', { className: 'kpi-header' }, [
       el('span', { className: 'kpi-label' }, 'Tingkat Remediasi Kuartalan'),
@@ -207,46 +228,46 @@ function renderKpiStrip(analytics) {
         `Tingkat remediasi ${cur.remediationRate}%`
       ),
       el('div', { className: 'kpi-caption' }, [
-        el('span', {}, `${cur.remediatedCount} selesai diremediasi`),
-        el('span', {}, `${cur.acceptedCount} risiko diterima`)
+        el('span', {}, `${cur.remediatedFindings} temuan closed (${cur.closedAssets} aset)`),
+        el('span', {}, `${cur.acceptedFindings} diterima`)
       ])
     ])
   ]);
 
-  // 3. Critical & CISA KEV Exposure
-  const cardKev = el('article', { className: 'kpi-card', id: 'kpi-card-kev' }, [
+  // 3. Active Critical & High Exposure
+  const critHighActive = cur.activeBySeverity.Critical + cur.activeBySeverity.High;
+  const prevCritHigh = prev ? (prev.activeBySeverity.Critical + prev.activeBySeverity.High) : null;
+  const cardCritHigh = el('article', { className: 'kpi-card', id: 'kpi-card-kev' }, [
     el('div', { className: 'kpi-header' }, [
-      el('span', { className: 'kpi-label' }, 'Eksposur Kritis & CISA KEV'),
-      cur.kevActiveCount > 0
-        ? el('span', { className: 'delta-pill delta-warn' }, `${cur.kevActiveCount} KEV Aktif`)
-        : el('span', { className: 'delta-pill delta-good' }, '0 KEV Aktif')
+      el('span', { className: 'kpi-label' }, 'Eksposur Critical & High Aktif'),
+      buildDeltaBadge(critHighActive, prevCritHigh, prevQ, true, '')
     ]),
     el('div', { className: 'kpi-value-row' }, [
       el('div', {}, [
-        el('span', { className: 'kpi-value' }, String(cur.criticalActiveCount)),
-        el('span', { className: 'kpi-unit' }, 'Critical Aktif')
+        el('span', { className: 'kpi-value' }, String(critHighActive)),
+        el('span', { className: 'kpi-unit' }, `(${cur.activeBySeverity.Critical} Crit · ${cur.activeBySeverity.High} High)`)
       ])
     ]),
     el('div', { className: 'kpi-footer' }, [
       createMeterSvg(
         [
-          { value: cur.criticalActiveCount, fillClass: 'svg-fill-critical' },
-          { value: Math.max(0, cur.highEpssActiveCount - cur.criticalActiveCount), fillClass: 'svg-fill-high' }
+          { value: cur.activeBySeverity.Critical, fillClass: 'svg-fill-critical' },
+          { value: cur.activeBySeverity.High, fillClass: 'svg-fill-high' }
         ],
-        Math.max(1, cur.total),
-        'Proporsi temuan kritis dan EPSS tinggi'
+        Math.max(1, cur.totalFindings),
+        'Proporsi temuan Critical dan High aktif'
       ),
       el('div', { className: 'kpi-caption' }, [
-        el('span', {}, `EPSS >= 50% aktif: ${cur.highEpssActiveCount}`),
-        el('span', {}, 'Target SLA <= 7 hari')
+        el('span', {}, `Total periode: ${cur.totalBySeverity.Critical}C · ${cur.totalBySeverity.High}H`),
+        el('span', {}, 'SLA <= 7–15h')
       ])
     ])
   ]);
 
-  // 4. MTTR (Mean Time to Remediate)
+  // 4. Average MTTR
   const cardMttr = el('article', { className: 'kpi-card', id: 'kpi-card-mttr' }, [
     el('div', { className: 'kpi-header' }, [
-      el('span', { className: 'kpi-label' }, 'Rata-rata MTTR Remediasi'),
+      el('span', { className: 'kpi-label' }, 'Rata-rata MTTR Penutupan VA'),
       buildDeltaBadge(cur.mttrDays, prev?.mttrDays, prevQ, true, 'h')
     ]),
     el('div', { className: 'kpi-value-row' }, [
@@ -268,15 +289,15 @@ function renderKpiStrip(analytics) {
       ),
       el('div', { className: 'kpi-caption' }, [
         el('span', {}, 'Target korporat <= 14.0 hari'),
-        el('span', {}, cur.mttrDays <= 14 ? 'Memenuhi target' : 'Perlu akselerasi')
+        el('span', {}, cur.mttrDays <= 14 ? 'Sesuai SLA' : 'Perlu eskalasi')
       ])
     ])
   ]);
 
-  // 5. SLA Compliance
+  // 5. SLA Compliance & Affected IP/URL Scope
   const cardSla = el('article', { className: 'kpi-card', id: 'kpi-card-sla' }, [
     el('div', { className: 'kpi-header' }, [
-      el('span', { className: 'kpi-label' }, 'Tingkat Kepatuhan SLA'),
+      el('span', { className: 'kpi-label' }, 'Kepatuhan SLA & Target IP/URL'),
       buildDeltaBadge(cur.slaComplianceRate, prev?.slaComplianceRate, prevQ, false, '%')
     ]),
     el('div', { className: 'kpi-value-row' }, [
@@ -297,15 +318,15 @@ function renderKpiStrip(analytics) {
         `Kepatuhan SLA ${cur.slaComplianceRate}%`
       ),
       el('div', { className: 'kpi-caption' }, [
-        cur.overdueActiveCount > 0
-          ? el('span', { className: 'sla-overdue' }, `${cur.overdueActiveCount} aktif melewati SLA`)
-          : el('span', { className: 'sla-ontrack' }, 'Seluruh temuan aktif sesuai SLA'),
-        el('span', {}, `Ref: ${REFERENCE_DATE_ISO}`)
+        cur.overdueActiveAssets > 0
+          ? el('span', { className: 'sla-overdue' }, `${cur.overdueActiveAssets} aset overdue`)
+          : el('span', { className: 'sla-ontrack' }, '0 aset overdue'),
+        el('span', { className: 'mono' }, `${cur.uniqueTargetsActive}/${cur.uniqueTargetsTotal} IP·URL aktif`)
       ])
     ])
   ]);
 
-  container.append(cardActive, cardRemediation, cardKev, cardMttr, cardSla);
+  container.append(cardActive, cardRemediation, cardCritHigh, cardMttr, cardSla);
 }
 
 function renderSummaryStrips(analytics) {
@@ -318,20 +339,19 @@ function renderSummaryStrips(analytics) {
     const q4Mttr = analytics.quarterlySeries[3]?.mttrDays ?? 0;
 
     trendSummary.append(
-      el('span', {}, `Total FY26: ${totalFyDiscovered} ditemukan · ${totalFyRemediated} diremediasi`),
+      el('span', {}, `Akumulasi FY26: ${totalFyDiscovered} temuan ditemukan · ${totalFyRemediated} closed`),
       el('span', { className: 'mono' }, `Tren MTTR Q1 (${q1Mttr}h) -> Q4 (${q4Mttr}h)`)
     );
   }
 
-  const quadSummary = document.getElementById('quadrant-summary');
-  if (quadSummary) {
-    clearNode(quadSummary);
-    const p1Active = analytics.scopedRecords.filter(
-      (r) => (r.status === 'open' || r.status === 'in_progress') && r.cvss >= 7.0 && r.epss >= 0.5
-    ).length;
-    quadSummary.append(
-      el('span', {}, `Kuadran P1 Aktif (CVSS >= 7.0 & EPSS >= 50%): ${p1Active} temuan`),
-      el('span', {}, 'Klik titik kerentanan untuk inspeksi teknis')
+  const svcSummary = document.getElementById('service-exposure-summary');
+  if (svcSummary) {
+    clearNode(svcSummary);
+    svcSummary.append(
+      el('span', {}, `Cakupan target: ${analytics.current.uniqueTargetsTotal} IP Address / URL unik pada ${analytics.current.totalAssets} laporan aset`),
+      state.selectedService !== 'ALL'
+        ? el('span', { className: 'mono' }, `Filter aktif: ${state.selectedService}`)
+        : el('span', {}, 'Klik layanan di atas untuk memfilter')
     );
   }
 }
@@ -340,9 +360,9 @@ function getFilteredAndSortedRecords(scopedRecords) {
   const query = state.searchQuery.trim().toLowerCase();
 
   const filtered = scopedRecords.filter((rec) => {
-    if (state.severityFilter !== 'ALL' && rec.severity !== state.severityFilter) {
-      return false;
-    }
+    if (state.severityFilter === 'Critical' && rec.critical <= 0) return false;
+    if (state.severityFilter === 'High' && rec.high <= 0) return false;
+    if (state.severityFilter === 'Medium' && rec.medium <= 0) return false;
 
     if (state.statusFilter === 'ACTIVE') {
       if (rec.status !== 'open' && rec.status !== 'in_progress') return false;
@@ -350,19 +370,17 @@ function getFilteredAndSortedRecords(scopedRecords) {
       return false;
     }
 
-    if (state.triageFilter === 'KEV' && !rec.kev) return false;
     if (state.triageFilter === 'OVERDUE') {
       const sla = evaluateSla(rec);
       if (rec.status === 'remediated' || rec.status === 'risk_accepted' || !sla.isOverdue) {
         return false;
       }
     }
-    if (state.triageFilter === 'P1') {
-      if (rec.cvss < 7.0 || rec.epss < 0.5) return false;
-    }
 
     if (query) {
-      const haystack = `${rec.cve} ${rec.title} ${rec.assetName} ${rec.assetDomain} ${rec.cwe} ${rec.cweName} ${rec.owner}`.toLowerCase();
+      const findingsText = rec.findings.map((f) => f.display).join(' ');
+      const targetsText = rec.targets.join(' ');
+      const haystack = `${rec.serviceProduct} ${rec.assetName} ${targetsText} ${rec.reportName} ${findingsText} ${rec.actionPlan} ${rec.additionalDoc} ${rec.emailPic} ${rec.quarter}`.toLowerCase();
       if (!haystack.includes(query)) return false;
     }
 
@@ -371,21 +389,32 @@ function getFilteredAndSortedRecords(scopedRecords) {
 
   const dir = state.sortDir === 'asc' ? 1 : -1;
   filtered.sort((a, b) => {
-    if (state.sortField === 'cvss') {
-      return (a.cvss - b.cvss) * dir || (a.epss - b.epss) * dir;
+    if (state.sortField === 'critical') {
+      return (
+        (a.critical - b.critical) * dir ||
+        (a.high - b.high) * dir ||
+        (a.medium - b.medium) * dir
+      );
     }
-    if (state.sortField === 'epss') {
-      return (a.epss - b.epss) * dir || (a.cvss - b.cvss) * dir;
+    if (state.sortField === 'high') {
+      return (a.high - b.high) * dir || (a.critical - b.critical) * dir;
     }
-    if (state.sortField === 'sla') {
-      const slaA = evaluateSla(a).remainingDays;
-      const slaB = evaluateSla(b).remainingDays;
-      return (slaA - slaB) * dir;
+    if (state.sortField === 'medium') {
+      return (a.medium - b.medium) * dir || (a.high - b.high) * dir;
     }
-    return a.cve.localeCompare(b.cve) * dir;
+    return (a.no - b.no) * dir;
   });
 
   return filtered;
+}
+
+function renderSeverityCountCell(count, badgeClass) {
+  if (count <= 0) {
+    return el('td', { className: 'count-cell count-zero' }, '0');
+  }
+  return el('td', { className: 'count-cell' }, [
+    el('span', { className: `sev-badge ${badgeClass}` }, String(count))
+  ]);
 }
 
 function renderVulnerabilityTable(scopedRecords) {
@@ -408,12 +437,12 @@ function renderVulnerabilityTable(scopedRecords) {
   const startIdx = (state.currentPage - 1) * PAGE_SIZE;
   const pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
 
+  const totalShownFindings = filtered.reduce((acc, r) => acc + r.totalFindings, 0);
   if (countSubtitle) {
-    countSubtitle.textContent = `Menampilkan ${filtered.length} dari ${scopedRecords.length} temuan dalam cakupan periode — klik baris untuk rincian teknis & pembaruan status`;
+    countSubtitle.textContent = `Menampilkan ${filtered.length} baris laporan aset (${totalShownFindings} total temuan kerentanan) — klik baris untuk detail lengkap & update status`;
   }
 
-  // Update sort indicators
-  for (const key of ['cve', 'cvss', 'epss', 'sla']) {
+  for (const key of ['no', 'critical', 'high', 'medium']) {
     const ind = document.getElementById(`sort-ind-${key}`);
     if (ind) {
       ind.textContent = state.sortField === key ? (state.sortDir === 'asc' ? '▲' : '▼') : '';
@@ -421,63 +450,113 @@ function renderVulnerabilityTable(scopedRecords) {
   }
 
   if (pageItems.length === 0) {
-    const emptyRow = el('tr', {}, [
-      el('td', { colspan: '7', className: 'empty-state' }, 'Tidak ada temuan kerentanan yang cocok dengan filter pencarian saat ini.')
-    ]);
-    tbody.appendChild(emptyRow);
+    tbody.appendChild(
+      el('tr', {}, [
+        el('td', { colspan: '13', className: 'empty-state' }, 'Tidak ada baris laporan VA yang cocok dengan filter pencarian saat ini.')
+      ])
+    );
   } else {
-    const sevClassMap = {
-      Critical: 'sev-critical',
-      High: 'sev-high',
-      Medium: 'sev-medium',
-      Low: 'sev-low'
-    };
-
-    for (const rec of pageItems) {
+    pageItems.forEach((rec, idxOnPage) => {
+      const displayNo = startIdx + idxOnPage + 1;
       const sla = evaluateSla(rec);
+
+      // Column 5: IP Address / URL chips (inert plain text via textContent, masked when privacy mode active)
+      const targetChips = el('div', { className: 'target-chip-list' });
+      const visibleTargets = state.isFullExcelView ? rec.targets : rec.targets.slice(0, 2);
+      for (const t of visibleTargets) {
+        const label = state.isMasked ? maskTargetDisplay(t) : t;
+        targetChips.appendChild(el('span', { className: 'target-chip', title: label }, label));
+      }
+      if (!state.isFullExcelView && rec.targets.length > 2) {
+        targetChips.appendChild(
+          el('span', { className: 'finding-more-tag' }, `+${rec.targets.length - 2} target lainnya`)
+        );
+      }
+
+      // Column 9: Link Report (safe validated HTTPS link if available & unmasked)
+      const shownReportName = state.isMasked
+        ? rec.reportName.replace(/__[^_]+__/g, '__***__')
+        : rec.reportName;
+      let reportNode;
+      if (rec.reportUrl && !state.isMasked) {
+        const link = el('a', { href: rec.reportUrl, className: 'ext-link mono' }, shownReportName);
+        link.addEventListener('click', (ev) => ev.stopPropagation());
+        reportNode = link;
+      } else {
+        reportNode = el('span', { className: 'mono vuln-meta-sub' }, shownReportName);
+      }
+
+      // Column 10: Multiline Vulnerability bulleted list
+      const bulletList = el('ul', { className: 'findings-bullet-list' });
+      const maxFindingsToShow = state.isFullExcelView ? rec.findings.length : 3;
+      for (const f of rec.findings.slice(0, maxFindingsToShow)) {
+        bulletList.appendChild(el('li', { className: 'finding-bullet-item' }, f.display));
+      }
+      const findingsContainer = el('div', {}, [bulletList]);
+      if (!state.isFullExcelView && rec.findings.length > 3) {
+        findingsContainer.appendChild(
+          el('div', { className: 'finding-more-tag' }, `+${rec.findings.length - 3} temuan lainnya`)
+        );
+      }
+
+      // Column 13: Email_PIC
+      const shownEmail = state.isMasked ? maskEmailDisplay(rec.emailPic) : rec.emailPic;
+
       const row = el(
         'tr',
         {
           className: 'vuln-row',
           tabindex: '0',
-          'aria-label': `Buka rincian ${rec.cve} ${rec.title}`
+          'aria-label': `Baris ${displayNo}: ${rec.serviceProduct} — ${rec.assetName}`
         },
         [
-          // Col 1: CVE & Quarter
+          // 1. No
+          el('td', { className: 'col-no mono' }, [
+            el('div', { className: 'vuln-title-text' }, String(displayNo)),
+            el('div', { className: 'vuln-meta-sub' }, rec.quarter)
+          ]),
+          // 2. Status + SLA aging
           el('td', {}, [
             el('div', { className: 'cve-cell' }, [
-              el('div', { className: 'cve-id-line' }, [
-                el('span', { className: 'cve-id' }, rec.cve),
-                rec.kev ? el('span', { className: 'kev-tag', title: 'CISA Known Exploited Vulnerability' }, 'KEV') : null
-              ]),
-              el('span', { className: 'vuln-meta-sub mono' }, `${rec.quarter} ${rec.fiscalYear} · ${rec.cwe}`)
+              el('span', { className: `status-badge status-${rec.status}` }, STATUS_LABELS[rec.status] || rec.status),
+              el('span', { className: sla.isOverdue ? 'sla-overdue' : 'sla-ontrack' }, sla.label)
             ])
           ]),
-          // Col 2: Title & Asset
-          el('td', { className: 'vuln-title-cell' }, [
-            el('div', { className: 'vuln-title-text', title: rec.title }, rec.title),
-            el('div', { className: 'vuln-meta-sub mono' }, rec.assetName)
-          ]),
-          // Col 3: Severity & CVSS
+          // 3. Services / Product
           el('td', {}, [
-            el('span', { className: `sev-badge ${sevClassMap[rec.severity]}` }, `${rec.severity} · ${rec.cvss.toFixed(1)}`)
+            el('div', { className: 'vuln-title-text' }, rec.serviceProduct)
           ]),
-          // Col 4: EPSS
-          el('td', { className: 'mono' }, `${(rec.epss * 100).toFixed(1)}%`),
-          // Col 5: Domain & Owner
+          // 4. Asset Name
           el('td', {}, [
-            el('div', {}, rec.assetDomain),
-            el('div', { className: 'vuln-meta-sub' }, rec.owner)
+            el('div', { className: 'vuln-title-text' }, rec.assetName),
+            el('div', { className: 'vuln-meta-sub mono' }, `Tgl: ${rec.discoveredDate}`)
           ]),
-          // Col 6: SLA Status
-          el('td', {}, [
-            el('div', { className: sla.isOverdue ? 'sla-overdue' : 'sla-ontrack' }, sla.label),
-            el('div', { className: 'vuln-meta-sub mono' }, `Target: ${sla.dueDate}`)
+          // 5. IP Address / URL
+          el('td', {}, [targetChips]),
+          // 6, 7, 8. Vulnerability Counts: Critical | High | Medium
+          renderSeverityCountCell(rec.critical, 'sev-critical'),
+          renderSeverityCountCell(rec.high, 'sev-high'),
+          renderSeverityCountCell(rec.medium, 'sev-medium'),
+          // 9. Link Report
+          el('td', { className: 'report-link-cell' }, [reportNode]),
+          // 10. Vulnerability (Detailed Findings List)
+          el('td', { className: 'findings-cell' }, [findingsContainer]),
+          // 11. Action Plan
+          el('td', { className: 'action-plan-cell' }, [
+            el('div', { className: state.isFullExcelView ? '' : 'action-plan-compact' }, rec.actionPlan)
           ]),
-          // Col 7: Status Badge
-          el('td', {}, [
-            el('span', { className: `status-badge status-${rec.status}` }, STATUS_LABELS[rec.status] || rec.status)
-          ])
+          // 12. Doc Tambahan
+          el('td', { className: 'doc-cell' }, [
+            rec.additionalDocUrl && !state.isMasked
+              ? (() => {
+                  const docLink = el('a', { href: rec.additionalDocUrl, className: 'ext-link' }, rec.additionalDoc);
+                  docLink.addEventListener('click', (ev) => ev.stopPropagation());
+                  return docLink;
+                })()
+              : el('span', {}, rec.additionalDoc)
+          ]),
+          // 13. Email_PIC
+          el('td', { className: 'pic-cell' }, shownEmail)
         ]
       );
 
@@ -490,13 +569,13 @@ function renderVulnerabilityTable(scopedRecords) {
       });
 
       tbody.appendChild(row);
-    }
+    });
   }
 
   if (pageSummary) {
     const from = filtered.length === 0 ? 0 : startIdx + 1;
     const to = Math.min(filtered.length, startIdx + PAGE_SIZE);
-    pageSummary.textContent = `Baris ${from}–${to} dari ${filtered.length} temuan`;
+    pageSummary.textContent = `Baris ${from}–${to} dari ${filtered.length} laporan aset`;
   }
   if (pageIndicator) {
     pageIndicator.textContent = `Hal ${state.currentPage} / ${totalPages}`;
@@ -508,26 +587,40 @@ function renderVulnerabilityTable(scopedRecords) {
 function updateHeaderState() {
   const subtitle = document.getElementById('active-period-subtitle');
   if (subtitle) {
-    const scopeSuffix = state.selectedDomain === 'ALL' ? 'Seluruh Infrastruktur' : state.selectedDomain;
-    subtitle.textContent = `${QUARTER_LABELS[state.selectedQuarter] || QUARTER_LABELS.Q4} · Cakupan: ${scopeSuffix}`;
+    const scopeSuffix = state.selectedService === 'ALL' ? 'Seluruh Services / Product' : state.selectedService;
+    subtitle.textContent = `${QUARTER_LABELS[state.selectedQuarter] || QUARTER_LABELS.Q4} · Layanan: ${scopeSuffix}`;
   }
 
-  const tabs = document.querySelectorAll('.quarter-tab');
-  tabs.forEach((tab) => {
+  document.querySelectorAll('.quarter-tab').forEach((tab) => {
     const q = tab.dataset.quarter;
     tab.setAttribute('aria-selected', q === state.selectedQuarter ? 'true' : 'false');
   });
+
+  const maskBtn = document.getElementById('btn-toggle-mask');
+  const maskLabel = document.getElementById('mask-btn-label');
+  if (maskBtn && maskLabel) {
+    maskBtn.setAttribute('aria-pressed', state.isMasked ? 'true' : 'false');
+    maskBtn.classList.toggle('btn-active-toggle', state.isMasked);
+    maskLabel.textContent = state.isMasked ? 'Tampilkan IP/URL' : 'Samarkan IP/URL';
+  }
+
+  const densityLabel = document.getElementById('density-btn-label');
+  if (densityLabel) {
+    densityLabel.textContent = state.isFullExcelView
+      ? 'Tampilan: Penuh (Excel)'
+      : 'Tampilan: Ringkas';
+  }
 }
 
 function renderAll() {
-  updateHeaderState();
-
   const analytics = computeDashboardAnalytics(
     state.records,
     state.selectedQuarter,
-    state.selectedDomain
+    state.selectedService
   );
 
+  syncServiceSelectOptions(analytics.allServiceNames);
+  updateHeaderState();
   renderKpiStrip(analytics);
 
   const trendContainer = document.getElementById('chart-quarterly-trend');
@@ -544,16 +637,23 @@ function renderAll() {
     renderSeveritySlaPanel(sevContainer, analytics.severityBreakdown);
   }
 
-  const quadContainer = document.getElementById('chart-risk-quadrant');
-  if (quadContainer) {
-    renderRiskQuadrantChart(quadContainer, analytics.scopedRecords, (recId) => {
-      openDetailDrawer(recId);
+  const svcContainer = document.getElementById('panel-service-exposure');
+  if (svcContainer) {
+    renderServiceExposureChart(svcContainer, analytics.serviceBreakdown, state.selectedService, (svc) => {
+      state.selectedService = svc;
+      state.currentPage = 1;
+      renderAll();
     });
   }
 
-  const domContainer = document.getElementById('panel-domain-cwe');
-  if (domContainer) {
-    renderDomainAndCwePanel(domContainer, analytics.domainBreakdown, analytics.topCwes);
+  const hotspotsContainer = document.getElementById('panel-hotspots-findings');
+  if (hotspotsContainer) {
+    renderTopFindingsAndTargetsPanel(
+      hotspotsContainer,
+      analytics.topFindings,
+      analytics.topTargets,
+      state.isMasked
+    );
   }
 
   renderSummaryStrips(analytics);
@@ -562,7 +662,7 @@ function renderAll() {
 }
 
 /* ==========================================================================
-   SLIDE-OVER DETAIL DRAWER & LIVE STATUS UPDATE
+   SLIDE-OVER DETAIL DRAWER & LIVE STATUS / ACTION PLAN UPDATE
    ========================================================================== */
 
 function openDetailDrawer(recordId) {
@@ -582,82 +682,124 @@ function openDetailDrawer(recordId) {
   clearNode(bodyEl);
   clearNode(footerEl);
 
-  const sevClassMap = {
-    Critical: 'sev-critical',
-    High: 'sev-high',
-    Medium: 'sev-medium',
-    Low: 'sev-low'
-  };
-
   badgesBox.append(
-    el('span', { className: 'cve-id' }, rec.cve),
-    el('span', { className: `sev-badge ${sevClassMap[rec.severity]}` }, `${rec.severity} ${rec.cvss.toFixed(1)}`),
-    rec.kev ? el('span', { className: 'kev-tag' }, 'CISA KEV') : null
+    el('span', { className: 'cve-id' }, `${rec.quarter} ${rec.fiscalYear} · ${rec.serviceProduct}`),
+    rec.critical > 0 ? el('span', { className: 'sev-badge sev-critical' }, `Critical: ${rec.critical}`) : null,
+    rec.high > 0 ? el('span', { className: 'sev-badge sev-high' }, `High: ${rec.high}`) : null,
+    rec.medium > 0 ? el('span', { className: 'sev-badge sev-medium' }, `Medium: ${rec.medium}`) : null
   );
 
-  titleEl.textContent = rec.title;
+  titleEl.textContent = rec.assetName;
 
   const sla = evaluateSla(rec);
-  const advisoryUrl = buildAdvisoryUrl(rec.cve);
 
-  const statusSelect = el('select', { className: 'select-input', id: 'drawer-status-select', 'aria-label': 'Perbarui status remediasi' }, [
-    el('option', { value: 'open', selected: rec.status === 'open' }, 'Open — Menunggu Patch'),
-    el('option', { value: 'in_progress', selected: rec.status === 'in_progress' }, 'In Progress — Sedang Diremediasi'),
-    el('option', { value: 'remediated', selected: rec.status === 'remediated' }, 'Remediated — Selesai & Terverifikasi'),
-    el('option', { value: 'risk_accepted', selected: rec.status === 'risk_accepted' }, 'Risk Accepted — Kontrol Kompensasi')
+  // Affected IP Address / URL list + Safe Copy button
+  const targetChipsBox = el('div', { className: 'target-chip-list' });
+  for (const t of rec.targets) {
+    const shown = state.isMasked ? maskTargetDisplay(t) : t;
+    targetChipsBox.appendChild(el('span', { className: 'target-chip' }, shown));
+  }
+
+  const copyTargetsBtn = el('button', { type: 'button', className: 'btn btn-subtle' }, 'Salin IP Address / URL');
+  copyTargetsBtn.addEventListener('click', async () => {
+    const payload = state.isMasked
+      ? rec.targets.map(maskTargetDisplay).join('\n')
+      : rec.targets.join('\n');
+    try {
+      await globalThis.navigator?.clipboard?.writeText(payload);
+      showNotification('Daftar IP Address / URL berhasil disalin ke clipboard.', 'success');
+    } catch {
+      showNotification('Clipboard tidak diizinkan pada konteks browser ini.', 'error');
+    }
+  });
+
+  // Full bulleted findings list
+  const findingsUl = el('ul', { className: 'findings-bullet-list' });
+  for (const f of rec.findings) {
+    findingsUl.appendChild(el('li', { className: 'finding-bullet-item' }, f.display));
+  }
+
+  const statusSelect = el('select', { className: 'select-input', id: 'drawer-status-select' }, [
+    el('option', { value: 'open', selected: rec.status === 'open' }, 'Open — Belum Selesai'),
+    el('option', { value: 'in_progress', selected: rec.status === 'in_progress' }, 'On Progress — Dalam Pengerjaan'),
+    el('option', { value: 'remediated', selected: rec.status === 'remediated' }, 'Closed — Selesai & Re-test Lulus'),
+    el('option', { value: 'risk_accepted', selected: rec.status === 'risk_accepted' }, 'Risk Accepted — Exception Disetujui')
   ]);
 
+  const docInput = el('input', {
+    type: 'text',
+    className: 'text-input',
+    id: 'drawer-doc-input',
+    maxlength: '200',
+    value: rec.additionalDoc
+  });
+
+  const planTextarea = el('textarea', {
+    className: 'form-textarea',
+    id: 'drawer-plan-input',
+    maxlength: '800'
+  });
+  planTextarea.value = rec.actionPlan;
+
+  const shownEmail = state.isMasked ? maskEmailDisplay(rec.emailPic) : rec.emailPic;
+
   bodyEl.append(
+    el('div', { className: 'detail-section' }, [
+      el('div', { className: 'telemetry-row-top' }, [
+        el('span', { className: 'detail-section-title' }, `IP Address / URL Terdampak (${rec.targets.length})`),
+        copyTargetsBtn
+      ]),
+      targetChipsBox
+    ]),
     el('div', { className: 'detail-kv-grid' }, [
       el('div', { className: 'detail-kv' }, [
-        el('div', { className: 'detail-kv-label' }, 'Periode & ID Internal'),
-        el('div', { className: 'detail-kv-val mono' }, `${rec.quarter} ${rec.fiscalYear} · ${rec.id}`)
-      ]),
-      el('div', { className: 'detail-kv' }, [
-        el('div', { className: 'detail-kv-label' }, 'Probabilitas Eksploitasi EPSS'),
-        el('div', { className: 'detail-kv-val mono' }, `${(rec.epss * 100).toFixed(1)}%`)
-      ]),
-      el('div', { className: 'detail-kv' }, [
-        el('div', { className: 'detail-kv-label' }, 'Aset Terdampak'),
-        el('div', { className: 'detail-kv-val mono' }, rec.assetName)
-      ]),
-      el('div', { className: 'detail-kv' }, [
-        el('div', { className: 'detail-kv-label' }, 'Domain & Tim PIC'),
-        el('div', { className: 'detail-kv-val' }, `${rec.assetDomain} · ${rec.owner}`)
-      ]),
-      el('div', { className: 'detail-kv' }, [
-        el('div', { className: 'detail-kv-label' }, 'Tanggal Temuan & Batas SLA'),
-        el('div', { className: 'detail-kv-val mono' }, `${rec.discoveredDate} -> ${sla.dueDate}`)
+        el('div', { className: 'detail-kv-label' }, 'Email_PIC'),
+        el('div', { className: 'detail-kv-val mono' }, shownEmail)
       ]),
       el('div', { className: 'detail-kv' }, [
         el('div', { className: 'detail-kv-label' }, 'Evaluasi SLA'),
-        el('div', { className: `detail-kv-val ${sla.isOverdue ? 'sla-overdue' : 'sla-ontrack'}` }, sla.label)
+        el('div', { className: `detail-kv-val ${sla.isOverdue ? 'sla-overdue' : 'sla-ontrack'}` }, `${sla.label} (Target ${sla.dueDate})`)
+      ]),
+      el('div', { className: 'detail-kv' }, [
+        el('div', { className: 'detail-kv-label' }, 'Tanggal Report VA'),
+        el('div', { className: 'detail-kv-val mono' }, rec.discoveredDate)
+      ]),
+      el('div', { className: 'detail-kv' }, [
+        el('div', { className: 'detail-kv-label' }, 'Total Temuan Aset'),
+        el('div', { className: 'detail-kv-val mono' }, `${rec.totalFindings} (${rec.critical}C / ${rec.high}H / ${rec.medium}M)`)
       ])
     ]),
     el('div', { className: 'detail-section' }, [
-      el('span', { className: 'detail-section-title' }, 'Klasifikasi Kelemahan & Vektor CVSS v3.1'),
-      el('div', { className: 'code-block' }, `${rec.cwe} (${rec.cweName}) | ${rec.vector}`)
+      el('span', { className: 'detail-section-title' }, 'Link Report'),
+      rec.reportUrl && !state.isMasked
+        ? el('a', { href: rec.reportUrl, className: 'ext-link mono' }, `${rec.reportName} ↗`)
+        : el('div', { className: 'code-block' }, state.isMasked ? rec.reportName.replace(/__[^_]+__/g, '__***__') : rec.reportName)
     ]),
     el('div', { className: 'detail-section' }, [
-      el('span', { className: 'detail-section-title' }, 'Rencana Tindakan Remediasi & Mitigasi'),
-      el('p', {}, rec.remediationPlan)
+      el('span', { className: 'detail-section-title' }, `Daftar Rincian Vulnerability (${rec.findings.length} item)`),
+      findingsUl
     ]),
-    advisoryUrl
-      ? el('div', { className: 'detail-section' }, [
-          el('span', { className: 'detail-section-title' }, 'Referensi Resmi Eksternal (Tervalidasi HTTPS)'),
-          el('a', { href: advisoryUrl, className: 'ext-link' }, `Buka Referensi Resmi ${rec.cve} ↗`)
-        ])
-      : null,
     el('div', { className: 'detail-section' }, [
       el('label', { className: 'detail-section-title', for: 'drawer-status-select' }, 'Perbarui Status Remediasi'),
       statusSelect
+    ]),
+    el('div', { className: 'detail-section' }, [
+      el('label', { className: 'detail-section-title', for: 'drawer-plan-input' }, 'Action Plan'),
+      planTextarea
+    ]),
+    el('div', { className: 'detail-section' }, [
+      el('label', { className: 'detail-section-title', for: 'drawer-doc-input' }, 'Doc Tambahan (Tiket / Bukti Remediasi)'),
+      docInput
     ])
   );
 
-  const saveBtn = el('button', { type: 'button', className: 'btn btn-primary' }, 'Simpan Perubahan Status');
+  const saveBtn = el('button', { type: 'button', className: 'btn btn-primary' }, 'Simpan Pembaruan');
   saveBtn.addEventListener('click', () => {
-    const newStatus = statusSelect.value;
-    updateRecordStatus(rec.id, newStatus);
+    updateAssessmentRow(rec.id, {
+      status: statusSelect.value,
+      actionPlan: planTextarea.value,
+      additionalDoc: docInput.value
+    });
   });
 
   const cancelBtn = el('button', { type: 'button', className: 'btn btn-subtle' }, 'Tutup');
@@ -673,20 +815,25 @@ function closeDetailDrawer() {
   if (backdrop) backdrop.hidden = true;
 }
 
-function updateRecordStatus(recordId, nextStatus) {
+function updateAssessmentRow(recordId, patch) {
   const idx = state.records.findIndex((r) => r.id === recordId);
   if (idx === -1) return;
 
   const existing = state.records[idx];
+  const nextStatus = patch.status || existing.status;
   const candidate = {
     ...existing,
+    targets: [...existing.targets],
+    findings: existing.findings.map((f) => f.display).join('\n'),
     status: nextStatus,
+    actionPlan: sanitizeMultilineText(patch.actionPlan ?? existing.actionPlan, 800),
+    additionalDoc: sanitizePlainText(patch.additionalDoc ?? existing.additionalDoc, 200),
     remediatedDate: nextStatus === 'remediated'
       ? (existing.remediatedDate || REFERENCE_DATE_ISO)
       : null
   };
 
-  const validated = validateVulnerabilityRecord(candidate, idx + 1);
+  const validated = validateVulnerabilityRecord(candidate, existing.no);
   if (!validated.ok) {
     showNotification(validated.error, 'error');
     return;
@@ -700,11 +847,11 @@ function updateRecordStatus(recordId, nextStatus) {
 
   closeDetailDrawer();
   renderAll();
-  showNotification(`Status ${validated.value.cve} berhasil diperbarui menjadi ${STATUS_LABELS[nextStatus]}.`, 'success');
+  showNotification(`Baris VA "${validated.value.assetName}" diperbarui ke status ${STATUS_LABELS[nextStatus]}.`, 'success');
 }
 
 /* ==========================================================================
-   ADD FINDING MODAL
+   ADD VA ASSESSMENT MODAL
    ========================================================================== */
 
 function openAddModal() {
@@ -729,31 +876,33 @@ function handleAddSubmit(ev) {
   const errBox = document.getElementById('add-form-error');
   const fd = new FormData(form);
 
-  const cvssNum = Number.parseFloat(String(fd.get('cvss') || '0'));
-  const severity = deriveSeverityFromCvss(Number.isFinite(cvssNum) ? cvssNum : 5.0);
+  const critNum = Number.parseInt(String(fd.get('critical') || '0'), 10) || 0;
+  const highNum = Number.parseInt(String(fd.get('high') || '0'), 10) || 0;
+  const medNum = Number.parseInt(String(fd.get('medium') || '0'), 10) || 0;
+  const highest = deriveHighestSeverity(critNum, highNum, medNum);
   const statusVal = String(fd.get('status') || 'open');
   const discoveredVal = String(fd.get('discoveredDate') || REFERENCE_DATE_ISO);
 
   const rawRecord = {
-    id: `VULN-2026-${String(state.records.length + 500).padStart(4, '0')}`,
-    cve: fd.get('cve'),
-    title: fd.get('title'),
+    id: `VA-2026-${String(state.records.length + 501).padStart(3, '0')}`,
     quarter: fd.get('quarter'),
     fiscalYear: 2026,
-    cvss: fd.get('cvss'),
-    severity,
-    epss: fd.get('epss'),
-    kev: fd.get('kev') === 'true',
-    cwe: fd.get('cwe'),
-    cweName: fd.get('cweName'),
-    assetDomain: fd.get('assetDomain'),
-    assetName: fd.get('assetName'),
-    owner: fd.get('owner'),
     status: statusVal,
+    serviceProduct: fd.get('serviceProduct'),
+    assetName: fd.get('assetName'),
+    targets: fd.get('targets'),
+    critical: critNum,
+    high: highNum,
+    medium: medNum,
+    reportName: fd.get('reportName') || `Report_${sanitizePlainText(fd.get('assetName'), 40)}_${discoveredVal}.pdf`,
+    reportUrl: fd.get('reportUrl'),
+    findings: fd.get('findings'),
+    actionPlan: fd.get('actionPlan'),
+    additionalDoc: fd.get('additionalDoc') || '-',
+    emailPic: fd.get('emailPic'),
     discoveredDate: discoveredVal,
-    slaDays: defaultSlaDaysForSeverity(severity),
-    remediatedDate: statusVal === 'remediated' ? discoveredVal : null,
-    remediationPlan: fd.get('remediationPlan')
+    slaDays: defaultSlaDaysForSeverity(highest),
+    remediatedDate: statusVal === 'remediated' ? discoveredVal : null
   };
 
   const result = validateVulnerabilityRecord(rawRecord, state.records.length + 1);
@@ -774,11 +923,11 @@ function handleAddSubmit(ev) {
   form.reset();
   closeAddModal();
   renderAll();
-  showNotification(`Temuan baru ${result.value.cve} (${result.value.severity}) berhasil ditambahkan ke ${result.value.quarter} 2026.`, 'success');
+  showNotification(`Laporan VA "${result.value.assetName}" berhasil ditambahkan ke ${result.value.quarter} 2026.`, 'success');
 }
 
 /* ==========================================================================
-   IMPORT & EXPORT (CSV FORMULA-SAFE + JSON SHA-256 VERIFIED)
+   DIRECT EXCEL TSV PASTE + CSV / JSON IMPORT & EXPORT
    ========================================================================== */
 
 function triggerSafeDownload(filename, mimeType, content) {
@@ -797,63 +946,78 @@ function exportCsvReport() {
   const analytics = computeDashboardAnalytics(
     state.records,
     state.selectedQuarter,
-    state.selectedDomain
+    state.selectedService
   );
   const recordsToExport = getFilteredAndSortedRecords(analytics.scopedRecords);
 
-  const columns = [
-    'id',
-    'cve',
-    'title',
-    'quarter',
-    'fiscalYear',
-    'severity',
-    'cvss',
-    'epss',
-    'kev',
-    'cwe',
-    'cweName',
-    'assetDomain',
-    'assetName',
-    'owner',
-    'status',
-    'discoveredDate',
-    'slaDays',
-    'remediatedDate',
-    'remediationPlan'
+  // Exact Excel column alignment (+ Quarter for multi-quarter tracking)
+  const headers = [
+    'No',
+    'Quarter',
+    'Status',
+    'Services / Product',
+    'Asset Name',
+    'IP Address / URL',
+    'Critical',
+    'High',
+    'Medium',
+    'Link Report',
+    'Vulnerability',
+    'Action Plan',
+    'Doc Tambahan',
+    'Email_PIC'
   ];
 
-  const lines = [columns.map((col) => escapeCsvCell(col)).join(',')];
-  for (const rec of recordsToExport) {
-    const row = columns.map((col) => escapeCsvCell(rec[col] ?? ''));
-    lines.push(row.join(','));
-  }
+  const lines = [headers.map((h) => escapeCsvCell(h)).join(',')];
+  recordsToExport.forEach((rec, idx) => {
+    const targetsJoined = (state.isMasked ? rec.targets.map(maskTargetDisplay) : rec.targets).join('\n');
+    const findingsJoined = rec.findings.map((f) => `- ${f.display}`).join('\n');
+    const emailOut = state.isMasked ? maskEmailDisplay(rec.emailPic) : rec.emailPic;
+
+    const row = [
+      idx + 1,
+      `${rec.quarter} ${rec.fiscalYear}`,
+      STATUS_LABELS[rec.status] || rec.status,
+      rec.serviceProduct,
+      rec.assetName,
+      targetsJoined,
+      rec.critical,
+      rec.high,
+      rec.medium,
+      rec.reportName,
+      findingsJoined,
+      rec.actionPlan,
+      rec.additionalDoc,
+      emailOut
+    ];
+    lines.push(row.map((val) => escapeCsvCell(val)).join(','));
+  });
 
   const periodSlug = state.selectedQuarter.toLowerCase();
-  const filename = `vuln-report-fy2026-${periodSlug}-${REFERENCE_DATE_ISO}.csv`;
+  const filename = `va-matrix-fy2026-${periodSlug}-${REFERENCE_DATE_ISO}.csv`;
   triggerSafeDownload(filename, 'text/csv;charset=utf-8', lines.join('\r\n'));
-  showNotification(`Laporan CSV (${recordsToExport.length} baris) berhasil diekspor dengan proteksi OWASP Formula Injection.`, 'success');
+  showNotification(`Matriks CSV Excel (${recordsToExport.length} baris aset) berhasil diekspor dengan proteksi OWASP Formula Injection.`, 'success');
 }
 
 async function exportVerifiedJsonPackage() {
   const analytics = computeDashboardAnalytics(
     state.records,
     state.selectedQuarter,
-    state.selectedDomain
+    state.selectedService
   );
   const recordsPayload = getFilteredAndSortedRecords(analytics.scopedRecords);
   const canonicalRecords = JSON.stringify(recordsPayload);
   const recordsDigest = await computeSha256Hex(canonicalRecords);
 
   const auditBundle = {
-    schemaVersion: '1.0.0',
+    schemaVersion: '2.0.0-va-matrix',
     classification: 'TLP:AMBER',
     generatedAt: new Date().toISOString(),
     referenceDate: REFERENCE_DATE_ISO,
     scope: {
       fiscalYear: 2026,
       quarter: state.selectedQuarter,
-      assetDomain: state.selectedDomain
+      serviceProduct: state.selectedService
     },
     executiveSummary: analytics.current,
     integrity: {
@@ -865,22 +1029,56 @@ async function exportVerifiedJsonPackage() {
   };
 
   const periodSlug = state.selectedQuarter.toLowerCase();
-  const filename = `vuln-audit-fy2026-${periodSlug}-${REFERENCE_DATE_ISO}.json`;
+  const filename = `va-audit-fy2026-${periodSlug}-${REFERENCE_DATE_ISO}.json`;
   triggerSafeDownload(filename, 'application/json;charset=utf-8', JSON.stringify(auditBundle, null, 2));
   showNotification(`Paket Audit JSON terverifikasi (SHA-256: ${recordsDigest.slice(0, 12)}…) berhasil diunduh.`, 'success');
 }
 
 function downloadCsvTemplate() {
-  const header = 'cve,title,quarter,fiscalYear,cvss,epss,kev,cwe,cweName,assetDomain,assetName,owner,status,discoveredDate,slaDays,remediatedDate,remediationPlan';
-  const sample = '"CVE-2026-39001","Improper Input Validation pada Gateway Pembayaran","Q4","2026","8.1","0.520","false","CWE-20","Improper Input Validation","Core API & Microservices","payment-gateway-prd","Core Payments Squad","open","2026-12-05","15","","Terapkan validasi skema JSON ketat pada endpoint transaksi."';
-  triggerSafeDownload('template-impor-kerentanan.csv', 'text/csv;charset=utf-8', `${header}\r\n${sample}`);
+  const headers = [
+    'No',
+    'Status',
+    'Services / Product',
+    'Asset Name',
+    'IP Address / URL',
+    'Critical',
+    'High',
+    'Medium',
+    'Link Report',
+    'Vulnerability',
+    'Action Plan',
+    'Doc Tambahan',
+    'Email_PIC'
+  ];
+  const sampleRow = [
+    '1',
+    'Open',
+    'Payment Gateway',
+    'CDE Reporting / PG Cloud CDE',
+    'https://pg-cde.corp.example/, 203.0.113.14:443',
+    '0',
+    '1',
+    '12',
+    'Report_https__pg-cde.corp.example__2026-11-26.pdf',
+    '-ADNS Blind SSRF (1)\nCheck for SRI (Subresource Integrity) support (3)\nCookie with Insecure or Improper or Missing SameSite attribute (3)',
+    'Terapkan egress DNS filtering, SRI sha384, serta flag cookie Secure & SameSite=Strict.',
+    'JIRA-PG-2104',
+    'pg-cde-secops@corp.example'
+  ];
+  const content = [
+    headers.map(escapeCsvCell).join(','),
+    sampleRow.map(escapeCsvCell).join(',')
+  ].join('\r\n');
+  triggerSafeDownload('template-matriks-va-excel.csv', 'text/csv;charset=utf-8', content);
 }
 
-async function processImportFile() {
+async function processImportOrExcelPaste() {
+  const pasteBox = document.getElementById('textarea-excel-paste');
   const fileInput = document.getElementById('input-import-file');
   const modeSelect = document.getElementById('select-import-mode');
+  const quarterSelect = document.getElementById('select-import-quarter');
   const feedback = document.getElementById('import-feedback');
-  if (!fileInput || !feedback) return;
+  if (!feedback) return;
 
   const setFeedback = (msg, isError = true) => {
     feedback.className = isError ? 'notification-bar is-error' : 'notification-bar is-success';
@@ -888,46 +1086,58 @@ async function processImportFile() {
     feedback.hidden = false;
   };
 
-  const file = fileInput.files?.[0];
-  if (!file) {
-    setFeedback('Pilih berkas .json atau .csv terlebih dahulu.');
-    return;
-  }
+  const defaultQuarter = quarterSelect?.value || 'Q4';
+  const pastedText = pasteBox?.value?.trim() || '';
+  const file = fileInput?.files?.[0];
 
-  if (file.size > MAX_IMPORT_BYTES) {
-    setFeedback('Ukuran berkas melebihi batas maksimum 2 MB.');
-    return;
-  }
-
-  const fileNameLower = file.name.toLowerCase();
-  if (!fileNameLower.endsWith('.json') && !fileNameLower.endsWith('.csv')) {
-    setFeedback('Format berkas tidak didukung. Gunakan ekstensi .json atau .csv.');
+  if (!pastedText && !file) {
+    setFeedback('Tempel baris dari Excel pada kotak teks ATAU pilih berkas .csv / .json terlebih dahulu.');
     return;
   }
 
   try {
-    const rawText = await file.text();
     let rawItems = [];
 
-    if (fileNameLower.endsWith('.json')) {
-      const parsed = safeJsonParse(rawText);
-      rawItems = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : null;
-      if (!rawItems) {
-        setFeedback('Struktur JSON harus berupa array objek kerentanan atau objek paket audit dengan properti "records".');
+    if (pastedText) {
+      rawItems = parseExcelTsvSafe(pastedText, defaultQuarter);
+    } else if (file) {
+      if (file.size > MAX_IMPORT_BYTES) {
+        setFeedback('Ukuran berkas melebihi batas maksimum 2 MB.');
         return;
       }
-    } else {
-      rawItems = parseCsvSafe(rawText);
+      const lowerName = file.name.toLowerCase();
+      if (!lowerName.endsWith('.json') && !lowerName.endsWith('.csv')) {
+        setFeedback('Format berkas tidak didukung. Gunakan ekstensi .csv atau .json.');
+        return;
+      }
+      const rawText = await file.text();
+      if (lowerName.endsWith('.json')) {
+        const parsed = safeJsonParse(rawText);
+        rawItems = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.records) ? parsed.records : null;
+        if (!rawItems) {
+          setFeedback('Struktur JSON harus berupa array objek VA atau paket audit dengan properti "records".');
+          return;
+        }
+      } else {
+        rawItems = parseCsvSafe(rawText, defaultQuarter);
+      }
     }
 
     if (rawItems.length === 0 || rawItems.length > MAX_IMPORT_RECORDS) {
-      setFeedback(`Jumlah entri harus antara 1 hingga ${MAX_IMPORT_RECORDS} baris.`);
+      setFeedback(`Jumlah baris harus antara 1 hingga ${MAX_IMPORT_RECORDS}.`);
       return;
     }
 
     const validatedBatch = [];
     for (let i = 0; i < rawItems.length; i += 1) {
-      const check = validateVulnerabilityRecord(rawItems[i], i + 1);
+      const item = { quarter: defaultQuarter, ...rawItems[i] };
+      // Clean Quarter format if exported as "Q4 2026"
+      if (typeof item.quarter === 'string' && /^Q[1-4]\s+\d{4}$/i.test(item.quarter.trim())) {
+        const [qPart, yPart] = item.quarter.trim().split(/\s+/);
+        item.quarter = qPart.toUpperCase();
+        item.fiscalYear = Number.parseInt(yPart, 10);
+      }
+      const check = validateVulnerabilityRecord(item, i + 1);
       if (!check.ok) {
         setFeedback(check.error);
         return;
@@ -941,25 +1151,27 @@ async function processImportFile() {
     } else {
       const mergedMap = new Map();
       for (const existing of state.records) {
-        mergedMap.set(`${existing.cve}::${existing.assetName}`, existing);
+        mergedMap.set(`${existing.quarter}::${existing.serviceProduct}::${existing.assetName}`, existing);
       }
       for (const incoming of validatedBatch) {
-        mergedMap.set(`${incoming.cve}::${incoming.assetName}`, incoming);
+        mergedMap.set(`${incoming.quarter}::${incoming.serviceProduct}::${incoming.assetName}`, incoming);
       }
       state.records = Array.from(mergedMap.values());
     }
 
     state.isCustomDataset = true;
+    state.selectedQuarter = validatedBatch[0]?.quarter || defaultQuarter;
     state.currentPage = 1;
     safeStorage.saveDataset(state.records);
 
-    fileInput.value = '';
+    if (pasteBox) pasteBox.value = '';
+    if (fileInput) fileInput.value = '';
     feedback.hidden = true;
     document.getElementById('import-modal-backdrop').hidden = true;
     renderAll();
-    showNotification(`Berhasil mengimpor dan memvalidasi ${validatedBatch.length} entri kerentanan.`, 'success');
+    showNotification(`Berhasil memvalidasi dan memuat ${validatedBatch.length} baris laporan VA ke ruang kerja lokal.`, 'success');
   } catch (err) {
-    setFeedback(err instanceof Error ? err.message : 'Gagal memproses berkas impor.');
+    setFeedback(err instanceof Error ? err.message : 'Gagal memproses data impor.');
   }
 }
 
@@ -980,14 +1192,14 @@ function bindEvents() {
     });
   });
 
-  // Asset Domain Scope
-  document.getElementById('select-domain-scope')?.addEventListener('change', (ev) => {
-    state.selectedDomain = ev.target.value;
+  // Services / Product Scope
+  document.getElementById('select-service-scope')?.addEventListener('change', (ev) => {
+    state.selectedService = ev.target.value;
     state.currentPage = 1;
     renderAll();
   });
 
-  // Table Filters & Search
+  // Search & Filters
   document.getElementById('input-search-vuln')?.addEventListener('input', (ev) => {
     state.searchQuery = sanitizePlainText(ev.target.value, 100);
     state.currentPage = 1;
@@ -1012,11 +1224,25 @@ function bindEvents() {
     renderAll();
   });
 
+  document.getElementById('btn-toggle-density')?.addEventListener('click', () => {
+    state.isFullExcelView = !state.isFullExcelView;
+    renderAll();
+  });
+
+  document.getElementById('btn-toggle-mask')?.addEventListener('click', () => {
+    state.isMasked = !state.isMasked;
+    renderAll();
+    if (state.activeDrawerId) {
+      openDetailDrawer(state.activeDrawerId);
+    }
+  });
+
   document.getElementById('btn-reset-filters')?.addEventListener('click', () => {
     state.searchQuery = '';
     state.severityFilter = 'ALL';
     state.statusFilter = 'ALL';
     state.triageFilter = 'ALL';
+    state.selectedService = 'ALL';
     state.currentPage = 1;
 
     const searchEl = document.getElementById('input-search-vuln');
@@ -1039,7 +1265,7 @@ function bindEvents() {
         state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc';
       } else {
         state.sortField = field;
-        state.sortDir = field === 'sla' || field === 'cve' ? 'asc' : 'desc';
+        state.sortDir = field === 'no' ? 'asc' : 'desc';
       }
       renderAll();
     });
@@ -1068,24 +1294,28 @@ function bindEvents() {
   // Notification close
   document.getElementById('btn-close-notification')?.addEventListener('click', hideNotification);
 
-  // Add Finding Modal
+  // Add Row Modal
   document.getElementById('btn-open-add')?.addEventListener('click', openAddModal);
   document.getElementById('btn-close-add-modal')?.addEventListener('click', closeAddModal);
   document.getElementById('btn-cancel-add')?.addEventListener('click', closeAddModal);
   document.getElementById('form-add-vuln')?.addEventListener('submit', handleAddSubmit);
 
-  // Import Modal
+  // Import / Paste Excel Modal
   const importBackdrop = document.getElementById('import-modal-backdrop');
   document.getElementById('btn-open-import')?.addEventListener('click', () => {
     const fb = document.getElementById('import-feedback');
+    const qSel = document.getElementById('select-import-quarter');
     if (fb) fb.hidden = true;
+    if (qSel && ALLOWED_QUARTERS.includes(state.selectedQuarter)) {
+      qSel.value = state.selectedQuarter;
+    }
     if (importBackdrop) importBackdrop.hidden = false;
   });
   document.getElementById('btn-close-import-modal')?.addEventListener('click', () => {
     if (importBackdrop) importBackdrop.hidden = true;
   });
   document.getElementById('btn-download-template')?.addEventListener('click', downloadCsvTemplate);
-  document.getElementById('btn-process-import')?.addEventListener('click', processImportFile);
+  document.getElementById('btn-process-import')?.addEventListener('click', processImportOrExcelPaste);
 
   // Export & Print
   document.getElementById('btn-export-csv')?.addEventListener('click', exportCsvReport);
