@@ -1,0 +1,31 @@
+# Environment & Secrets (NEVER commit credentials)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+secrets.*
+
+# Raw Vulnerability Scanner Exports (prevent accidental real asset/IP leaks)
+*.nessus
+*.qualys
+*.acunetix
+*.burp
+*raw-scan*
+*.sarif.local
+
+# Build / Staging Output
+_site/
+dist/
+coverage/
+node_modules/
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/

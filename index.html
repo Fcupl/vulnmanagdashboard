@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests;">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Dashboard manajemen kerentanan kuartalan (Vulnerability Management Dashboard) berbasis CVSS v3.1, EPSS, CISA KEV, dan pemantauan kepatuhan SLA dengan arsitektur keamanan berlapis.">
+  <title>Vulnerability Management Dashboard — Pemantauan Risiko &amp; SLA Kuartalan</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="preload" href="./assets/fonts/PlusJakartaSans-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/JetBrainsMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./css/index.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Lewati ke konten utama</a>
+
+  <!-- Top Security Classification & Integrity Bar -->
+  <div class="security-banner" role="region" aria-label="Status Keamanan Aplikasi dan Integritas Data">
+    <div class="security-banner-inner">
+      <div class="security-posture-items">
+        <span class="tlp-badge" title="Traffic Light Protocol: Data tersanitasi tanpa kredensial atau IP privat">TLP:AMBER · SANITIZED</span>
+        <span class="integrity-chip">
+          <span class="status-dot-ok" aria-hidden="true"></span>
+          <span>CSP Strict ('self') · Zero Third-Party CDN</span>
+        </span>
+        <span class="integrity-chip" id="dataset-source-indicator">Dataset: Baseline FY 2026</span>
+      </div>
+      <div class="security-posture-items">
+        <span class="integrity-chip" id="dataset-hash-chip" title="Sidik jari integritas SHA-256 Web Crypto atas dataset aktif">SHA-256: menghitung…</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sticky Command Header -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="header-top-row">
+        <div class="brand-group">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M12 2L3.5 5.6V11.8C3.5 17.1 7.2 21.8 12 23C16.8 21.8 20.5 17.1 20.5 11.8V5.6L12 2Z" stroke="currentColor" stroke-width="1.8"/>
+              <path d="M7 12.4H9.6L11.2 8.5L13.3 15.5L14.9 11.4H17.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Vulnerability Management Dashboard</h1>
+            <p class="brand-subtitle" id="active-period-subtitle">Laporan Eksekutif &amp; Operasional Remediasi Kerentanan — Kuartal IV (Q4) FY 2026</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="btn btn-primary" id="btn-open-add">
+            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 4V16M4 10H16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span>Tambah Temuan</span>
+          </button>
+          <button type="button" class="btn" id="btn-open-import">
+            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 13V3M10 3L6.5 6.5M10 3L13.5 6.5M3.5 13.5V15.5C3.5 16.3 4.2 17 5 17H15C15.8 17 16.5 16.3 16.5 15.5V13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Impor Data</span>
+          </button>
+          <button type="button" class="btn" id="btn-export-csv" title="Ekspor CSV dengan proteksi OWASP Formula Injection">
+            <span>Ekspor CSV</span>
+          </button>
+          <button type="button" class="btn" id="btn-export-json" title="Ekspor paket JSON disertai checksum SHA-256">
+            <span>Audit JSON</span>
+          </button>
+          <button type="button" class="btn btn-subtle" id="btn-print-report" title="Cetak ringkasan laporan kuartalan">
+            <span>Cetak</span>
+          </button>
+          <button type="button" class="btn btn-subtle" id="btn-open-security" title="Inspeksi kontrol keamanan aplikasi dan integritas data">
+            <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 2.2L3.5 5V9.8C3.5 13.9 6.3 17.5 10 18.5C13.7 17.5 16.5 13.9 16.5 9.8V5L10 2.2Z" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M7.5 10.2L9.2 11.9L12.8 8.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Postur AppSec</span>
+          </button>
+          <button type="button" class="btn btn-icon" id="btn-toggle-theme" aria-label="Ganti tema tampilan terang atau gelap" title="Ganti tema terang / gelap">
+            <span id="theme-icon-label" class="mono">DARK</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Period Quarter Tabs & Asset Domain Scope -->
+      <div class="header-controls-row">
+        <div class="quarter-tabs" role="tablist" aria-label="Pilih periode kuartal">
+          <button type="button" role="tab" class="quarter-tab" id="tab-q1" data-quarter="Q1" aria-selected="false">Q1 2026</button>
+          <button type="button" role="tab" class="quarter-tab" id="tab-q2" data-quarter="Q2" aria-selected="false">Q2 2026</button>
+          <button type="button" role="tab" class="quarter-tab" id="tab-q3" data-quarter="Q3" aria-selected="false">Q3 2026</button>
+          <button type="button" role="tab" class="quarter-tab" id="tab-q4" data-quarter="Q4" aria-selected="true">Q4 2026 (Aktif)</button>
+          <button type="button" role="tab" class="quarter-tab" id="tab-all" data-quarter="ALL" aria-selected="false">Semua Kuartal (FY26)</button>
+        </div>
+
+        <div class="scope-controls">
+          <label for="select-domain-scope" class="control-label">Cakupan Domain Aset</label>
+          <select id="select-domain-scope" class="select-input">
+            <option value="ALL">Seluruh Domain Infrastruktur</option>
+            <option value="Production Cloud">Production Cloud</option>
+            <option value="Core API &amp; Microservices">Core API &amp; Microservices</option>
+            <option value="Container &amp; Kubernetes">Container &amp; Kubernetes</option>
+            <option value="Identity &amp; Endpoint">Identity &amp; Endpoint</option>
+            <option value="Data &amp; Storage">Data &amp; Storage</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main id="main-content" class="dashboard-main">
+    <!-- Notification Banner -->
+    <div id="notification-banner" class="notification-bar" role="status" aria-live="polite" hidden>
+      <span id="notification-text"></span>
+      <button type="button" class="btn btn-subtle" id="btn-close-notification">Tutup</button>
+    </div>
+
+    <!-- Row 1: Executive Quarterly KPI Telemetry Cards -->
+    <section aria-label="Indikator Kinerja Utama Kerentanan Kuartalan" class="kpi-grid" id="kpi-strip"></section>
+
+    <!-- Row 2: Quarterly Discovery vs Remediation Trend & Severity SLA Breakdown -->
+    <section aria-label="Tren Remediasi Kuartalan dan Kepatuhan SLA" class="analytics-grid-2col">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Tren Temuan vs Remediasi Kuartalan (FY 2026)</h2>
+            <p class="panel-subtitle">Perbandingan volume kerentanan baru, penyelesaian patch, dan akumulasi backlog aktif (klik kuartal untuk fokus)</p>
+          </div>
+          <div class="chart-legend" aria-hidden="true">
+            <span class="legend-item"><span class="legend-swatch swatch-discovered"></span>Temuan Baru</span>
+            <span class="legend-item"><span class="legend-swatch swatch-remediated"></span>Diremediasi</span>
+            <span class="legend-item"><span class="legend-swatch swatch-backlog"></span>Backlog Kumulatif</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="chart-quarterly-trend" class="svg-chart-wrap"></div>
+          <div id="quarterly-trend-summary" class="chart-summary-strip"></div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Distribusi Keparahan &amp; Kepatuhan SLA</h2>
+            <p class="panel-subtitle">Evaluasi MTTR aktual terhadap batas SLA (Critical 7h · High 15h · Medium 30h · Low 90h)</p>
+          </div>
+        </div>
+        <div class="panel-body" id="panel-severity-sla"></div>
+      </article>
+    </section>
+
+    <!-- Row 3: CVSS vs EPSS Tactical Quadrant Matrix & Asset Domain / CWE Exposure -->
+    <section aria-label="Matriks Prioritas Risiko dan Eksposur Aset" class="analytics-grid-2col">
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Matriks Prioritas Risiko: CVSS v3.1 vs Probabilitas EPSS</h2>
+            <p class="panel-subtitle">Prioritisasi berbasis ancaman nyata (lingkaran ganda menandakan katalog eksploitasi aktif CISA KEV)</p>
+          </div>
+          <div class="chart-legend" aria-hidden="true">
+            <span class="legend-item"><span class="legend-swatch swatch-critical"></span>Critical</span>
+            <span class="legend-item"><span class="legend-swatch swatch-high"></span>High</span>
+            <span class="legend-item"><span class="legend-swatch swatch-medium"></span>Medium</span>
+            <span class="legend-item"><span class="legend-swatch swatch-low"></span>Low</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="chart-risk-quadrant" class="svg-chart-wrap"></div>
+          <div id="quadrant-summary" class="chart-summary-strip"></div>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Eksposur Domain Aset &amp; Kategori Kelemahan CWE</h2>
+            <p class="panel-subtitle">Kemajuan remediasi lintas domain infrastruktur beserta akar masalah teratas</p>
+          </div>
+        </div>
+        <div class="panel-body" id="panel-domain-cwe"></div>
+      </article>
+    </section>
+
+    <!-- Row 4: Interactive Vulnerability Register Table -->
+    <section aria-label="Register Kerentanan Terverifikasi" class="panel">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Register Temuan Kerentanan</h2>
+          <p class="panel-subtitle" id="register-count-subtitle">Menampilkan daftar temuan tervalidasi — klik baris untuk membuka rincian teknis &amp; pembaruan status</p>
+        </div>
+      </div>
+
+      <div class="table-toolbar">
+        <div class="filter-group">
+          <div class="search-box">
+            <svg class="search-icon" width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <label for="input-search-vuln" class="sr-only">Cari CVE, judul, aset, CWE, atau tim</label>
+            <input type="search" id="input-search-vuln" class="text-input" placeholder="Cari CVE, judul, aset, CWE, atau tim…" maxlength="100" autocomplete="off">
+          </div>
+
+          <label for="filter-severity" class="sr-only">Filter tingkat keparahan</label>
+          <select id="filter-severity" class="select-input">
+            <option value="ALL">Semua Keparahan</option>
+            <option value="Critical">Critical (9.0–10.0)</option>
+            <option value="High">High (7.0–8.9)</option>
+            <option value="Medium">Medium (4.0–6.9)</option>
+            <option value="Low">Low (0.1–3.9)</option>
+          </select>
+
+          <label for="filter-status" class="sr-only">Filter status remediasi</label>
+          <select id="filter-status" class="select-input">
+            <option value="ALL">Semua Status</option>
+            <option value="ACTIVE">Aktif (Open + In Progress)</option>
+            <option value="open">Open</option>
+            <option value="in_progress">In Progress</option>
+            <option value="remediated">Remediated</option>
+            <option value="risk_accepted">Risk Accepted</option>
+          </select>
+
+          <label for="filter-triage" class="sr-only">Filter triase khusus</label>
+          <select id="filter-triage" class="select-input">
+            <option value="ALL">Semua Triase</option>
+            <option value="KEV">Hanya CISA KEV</option>
+            <option value="OVERDUE">Melewati Batas SLA</option>
+            <option value="P1">Prioritas P1 (CVSS &gt;= 7 &amp; EPSS &gt;= 50%)</option>
+          </select>
+        </div>
+
+        <button type="button" class="btn btn-subtle" id="btn-reset-filters">Reset Filter</button>
+      </div>
+
+      <div class="table-scroll">
+        <table class="vuln-table" aria-describedby="register-count-subtitle">
+          <thead>
+            <tr>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="cve">ID / Kuartal <span id="sort-ind-cve"></span></button></th>
+              <th scope="col">Kerentanan &amp; Aset Terdampak</th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="cvss">Keparahan / CVSS <span id="sort-ind-cvss">▼</span></button></th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="epss">EPSS <span id="sort-ind-epss"></span></button></th>
+              <th scope="col">Domain &amp; Pemilik</th>
+              <th scope="col"><button type="button" class="sort-btn" data-sort="sla">Status SLA <span id="sort-ind-sla"></span></button></th>
+              <th scope="col">Status Remediasi</th>
+            </tr>
+          </thead>
+          <tbody id="vuln-table-body"></tbody>
+        </table>
+      </div>
+
+      <div class="table-footer">
+        <div id="pagination-summary" class="tabular"></div>
+        <div class="pagination-controls">
+          <button type="button" class="btn btn-subtle" id="btn-prev-page">Sebelumnya</button>
+          <span id="pagination-page-indicator" class="mono"></span>
+          <button type="button" class="btn btn-subtle" id="btn-next-page">Berikutnya</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <div>
+        <strong>Vulnerability Management Dashboard</strong> · Pemantauan Risiko Kuartalan Berstandar CVSS v3.1, FIRST EPSS &amp; CISA KEV
+      </div>
+      <div class="mono">
+        Zero-CDN · Strict CSP · Web Crypto SHA-256 Verified
+      </div>
+    </div>
+  </footer>
+
+  <!-- Slide-Over Technical Detail Drawer -->
+  <div id="detail-drawer-backdrop" class="drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <aside class="detail-drawer">
+      <div class="dialog-header">
+        <div>
+          <div class="cve-id-line" id="drawer-badges"></div>
+          <h2 class="panel-title" id="drawer-title">Detail Kerentanan</h2>
+        </div>
+        <button type="button" class="btn btn-subtle" id="btn-close-drawer" aria-label="Tutup panel rincian">Tutup</button>
+      </div>
+      <div class="dialog-body" id="drawer-body"></div>
+      <div class="dialog-footer" id="drawer-footer"></div>
+    </aside>
+  </div>
+
+  <!-- Add Vulnerability Finding Modal -->
+  <div id="add-modal-backdrop" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="add-modal-title" hidden>
+    <div class="modal-dialog">
+      <div class="dialog-header">
+        <div>
+          <h2 class="panel-title" id="add-modal-title">Registrasi Temuan Kerentanan Baru</h2>
+          <p class="panel-subtitle">Seluruh input divalidasi dengan skema ketat sebelum disimpan ke ruang kerja lokal</p>
+        </div>
+        <button type="button" class="btn btn-subtle" id="btn-close-add-modal">Tutup</button>
+      </div>
+      <form id="form-add-vuln" novalidate>
+        <div class="dialog-body">
+          <div id="add-form-error" class="notification-bar is-error" hidden></div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label class="form-label" for="add-cve">ID Kerentanan (CVE / GHSA / INTERNAL)</label>
+              <input class="text-input mono" type="text" id="add-cve" name="cve" placeholder="CVE-2026-36100" maxlength="40" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-quarter">Periode Kuartal (FY 2026)</label>
+              <select class="select-input" id="add-quarter" name="quarter">
+                <option value="Q1">Q1 2026</option>
+                <option value="Q2">Q2 2026</option>
+                <option value="Q3">Q3 2026</option>
+                <option value="Q4" selected>Q4 2026</option>
+              </select>
+            </div>
+            <div class="form-field form-field-full">
+              <label class="form-label" for="add-title">Judul Temuan Kerentanan</label>
+              <input class="text-input" type="text" id="add-title" name="title" placeholder="Contoh: Improper Authentication pada Internal Billing Service" maxlength="160" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-cvss">Skor CVSS v3.1 (0.1 – 10.0)</label>
+              <input class="text-input mono" type="number" id="add-cvss" name="cvss" min="0.1" max="10.0" step="0.1" value="8.2" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-epss">Probabilitas EPSS (0.00 – 1.00)</label>
+              <input class="text-input mono" type="number" id="add-epss" name="epss" min="0" max="1" step="0.001" value="0.450" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-domain">Domain Infrastruktur Aset</label>
+              <select class="select-input" id="add-domain" name="assetDomain">
+                <option value="Production Cloud">Production Cloud</option>
+                <option value="Core API &amp; Microservices">Core API &amp; Microservices</option>
+                <option value="Container &amp; Kubernetes">Container &amp; Kubernetes</option>
+                <option value="Identity &amp; Endpoint">Identity &amp; Endpoint</option>
+                <option value="Data &amp; Storage">Data &amp; Storage</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-asset">Hostname / Identitas Aset</label>
+              <input class="text-input mono" type="text" id="add-asset" name="assetName" placeholder="payment-api-gw-prd" maxlength="90" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-cwe">Kode CWE</label>
+              <input class="text-input mono" type="text" id="add-cwe" name="cwe" placeholder="CWE-287" value="CWE-287" maxlength="16" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-cwe-name">Kategori Kelemahan CWE</label>
+              <input class="text-input" type="text" id="add-cwe-name" name="cweName" placeholder="Improper Authentication" value="Improper Authentication" maxlength="80" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-owner">Tim Penanggung Jawab (PIC)</label>
+              <input class="text-input" type="text" id="add-owner" name="owner" placeholder="Core Payments Squad" maxlength="60" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-discovered">Tanggal Ditemukan</label>
+              <input class="text-input mono" type="date" id="add-discovered" name="discoveredDate" value="2026-12-06" required>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-status">Status Awal</label>
+              <select class="select-input" id="add-status" name="status">
+                <option value="open" selected>Open</option>
+                <option value="in_progress">In Progress</option>
+                <option value="remediated">Remediated</option>
+                <option value="risk_accepted">Risk Accepted</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label" for="add-kev">Status Eksploitasi Aktif</label>
+              <select class="select-input" id="add-kev" name="kev">
+                <option value="false" selected>Standar (Non-KEV)</option>
+                <option value="true">Masuk Katalog CISA KEV</option>
+              </select>
+            </div>
+            <div class="form-field form-field-full">
+              <label class="form-label" for="add-plan">Rencana Tindakan Remediasi</label>
+              <textarea class="form-textarea" id="add-plan" name="remediationPlan" maxlength="400" placeholder="Jelaskan langkah mitigasi teknis, target versi patch, atau kontrol kompensasi…"></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="dialog-footer">
+          <button type="button" class="btn btn-subtle" id="btn-cancel-add">Batal</button>
+          <button type="submit" class="btn btn-primary">Simpan Temuan Tervalidasi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Import Dataset Modal -->
+  <div id="import-modal-backdrop" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="import-modal-title" hidden>
+    <div class="modal-dialog">
+      <div class="dialog-header">
+        <div>
+          <h2 class="panel-title" id="import-modal-title">Impor Data Kerentanan Terproteksi (.JSON / .CSV)</h2>
+          <p class="panel-subtitle">Dilengkapi pembatas ukuran 2 MB, proteksi Prototype Pollution, dan validasi skema per baris</p>
+        </div>
+        <button type="button" class="btn btn-subtle" id="btn-close-import-modal">Tutup</button>
+      </div>
+      <div class="dialog-body">
+        <div id="import-feedback" class="notification-bar" hidden></div>
+        <div class="form-field">
+          <label class="form-label" for="input-import-file">Pilih Berkas Laporan (.json atau .csv)</label>
+          <input type="file" id="input-import-file" class="text-input" accept=".json,.csv,application/json,text/csv">
+          <span class="form-hint">Pemrosesan dilakukan 100% lokal di peramban Anda tanpa pengiriman ke server eksternal.</span>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="select-import-mode">Mode Penggabungan Data</label>
+          <select id="select-import-mode" class="select-input">
+            <option value="merge">Gabungkan / Perbarui ke Dataset Aktif (berdasarkan ID CVE + Aset)</option>
+            <option value="replace">Ganti Seluruh Dataset dengan Berkas Impor</option>
+          </select>
+        </div>
+        <div class="detail-section">
+          <span class="detail-section-title">Kolom Skema Standar</span>
+          <div class="code-block">cve,title,quarter,fiscalYear,cvss,epss,kev,cwe,cweName,assetDomain,assetName,owner,status,discoveredDate,slaDays,remediatedDate,remediationPlan</div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-subtle" id="btn-download-template">Unduh Template CSV</button>
+        <button type="button" class="btn btn-primary" id="btn-process-import">Validasi &amp; Impor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Security Posture & Cryptographic Integrity Modal -->
+  <div id="security-modal-backdrop" class="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="security-modal-title" hidden>
+    <div class="modal-dialog">
+      <div class="dialog-header">
+        <div>
+          <h2 class="panel-title" id="security-modal-title">Inspeksi Postur Keamanan Aplikasi (AppSec &amp; DevSecOps)</h2>
+          <p class="panel-subtitle">Verifikasi kontrol pertahanan berlapis pada aplikasi statis GitHub Pages</p>
+        </div>
+        <button type="button" class="btn btn-subtle" id="btn-close-security-modal">Tutup</button>
+      </div>
+      <div class="dialog-body">
+        <div class="detail-section">
+          <span class="detail-section-title">Sidik Jari Integritas Dataset Aktif (Web Crypto SHA-256)</span>
+          <div class="code-block" id="security-full-sha256">Menghitung digest…</div>
+        </div>
+
+        <div class="security-control-list">
+          <div class="security-control-item">
+            <div class="security-control-head">
+              <span>1. Strict Content Security Policy (CSP Level 3)</span>
+              <span class="sev-badge status-remediated">AKTIF</span>
+            </div>
+            <p class="security-control-desc">Mengunci default-src 'none', script-src 'self', style-src 'self', font-src 'self', object-src 'none', base-uri 'none', dan form-action 'none' tanpa unsafe-inline maupun unsafe-eval.</p>
+          </div>
+
+          <div class="security-control-item">
+            <div class="security-control-head">
+              <span>2. Zero-XSS Safe DOM &amp; SVG Engine</span>
+              <span class="sev-badge status-remediated">AKTIF</span>
+            </div>
+            <p class="security-control-desc">Seluruh visualisasi grafik dan tabel dibangun murni melalui createElement / createElementNS dan textContent tanpa penggunaan innerHTML atau document.write.</p>
+          </div>
+
+          <div class="security-control-item">
+            <div class="security-control-head">
+              <span>3. Mitigasi OWASP CSV Formula Injection (CWE-1236)</span>
+              <span class="sev-badge status-remediated">AKTIF</span>
+            </div>
+            <p class="security-control-desc">Menetralisasi awalan sel berbahaya (=, +, -, @, TAB, CR) secara otomatis pada setiap ekspor laporan CSV untuk mencegah eksekusi makro/formula di aplikasi spreadsheet.</p>
+          </div>
+
+          <div class="security-control-item">
+            <div class="security-control-head">
+              <span>4. Proteksi Prototype Pollution &amp; Validasi Skema Input</span>
+              <span class="sev-badge status-remediated">AKTIF</span>
+            </div>
+            <p class="security-control-desc">Menyaring kunci __proto__, constructor, dan prototype pada parser JSON/CSV serta memvalidasi batas rentang CVSS, EPSS, format CVE, dan tanggal kalender.</p>
+          </div>
+
+          <div class="security-control-item">
+            <div class="security-control-head">
+              <span>5. Zero Third-Party Runtime Dependency &amp; Pinned CI Actions</span>
+              <span class="sev-badge status-remediated">AKTIF</span>
+            </div>
+            <p class="security-control-desc">Font WOFF2 dan seluruh modul di-host mandiri (self-hosted) tanpa CDN pihak ketiga; pipeline GitHub Actions dipin menggunakan commit SHA 40-karakter penuh dengan izin minimum.</p>
+          </div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="btn btn-danger" id="btn-purge-local-data">Reset &amp; Hapus Storage Lokal</button>
+        <button type="button" class="btn btn-primary" id="btn-done-security-modal">Selesai</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
